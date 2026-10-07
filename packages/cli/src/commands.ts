@@ -1,0 +1,181 @@
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { ConfigError, loadConfig } from "@telegram-hub/gateway";
+import { createTelegramHub } from "@telegram-hub/sdk";
+
+export const USAGE = `tg-hub <command> [arguments]
+
+Keys and secrets
+  new-key                      generate an app key and print it with its keySha256
+  hash-key                     read an app key on stdin and print its keySha256
+  new-secret                   generate a random secret (signing secret, admin key, HUB_WEBHOOK_SECRET)
+
+Configuration
+  check-config [path]          validate a config file (default: $HUB_CONFIG or hub.config.json)
+       --skip-env              do not require the environment variables the config names
+
+Admin (needs HUB_URL and HUB_ADMIN_KEY)
+  bots                         getMe and getWebhookInfo for every bot
+  webhook set <bot>            register the webhook of a bot
+  webhook delete <bot>         remove the webhook of a bot
+  commands sync <bot>          publish the bot's commands (setMyCommands)
+  queue [--status dead] [--app name]   list jobs (default: dead letters)
+  replay [--id N] [--app name]         put dead jobs back in the queue
+  metrics                      counters, queue depth, last errors
+
+App (needs HUB_URL and HUB_APP_KEY)
+  send <bot> <chatId> <text>   send a test message`;
+
+export interface Io {
+  env: Record<string, string | undefined>;
+  out: (line: string) => void;
+  readStdin: () => Promise<string>;
+  fetch?: typeof fetch;
+}
+
+export function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function newAppKey(): string {
+  return `thk_${randomBytes(32).toString("base64url")}`;
+}
+
+function required(env: Io["env"], name: string): string {
+  const value = env[name];
+  if (!value) throw new UsageError(`environment variable ${name} is required for this command`);
+  return value;
+}
+
+export class UsageError extends Error {
+  override readonly name = "UsageError";
+}
+
+/** Fills every variable the config names (`*Env` keys, HUB_WEBHOOK_SECRET) with a placeholder, to check structure only. */
+function withPlaceholders(path: string, env: Io["env"]): Io["env"] {
+  const names = new Set(["HUB_WEBHOOK_SECRET"]);
+  const collect = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(collect);
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (key.endsWith("Env") && typeof item === "string") names.add(item);
+        else collect(item);
+      }
+    }
+  };
+  try {
+    collect(JSON.parse(readFileSync(path, "utf8")));
+  } catch {
+    // loadConfig reports unreadable or invalid files itself.
+  }
+  const filled = { ...env };
+  for (const name of names) filled[name] ??= `placeholder-${"x".repeat(40)}`;
+  return filled;
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+async function admin(io: Io, method: string, path: string, body?: unknown): Promise<unknown> {
+  const base = required(io.env, "HUB_URL").replace(/\/+$/, "");
+  const key = required(io.env, "HUB_ADMIN_KEY");
+  const response = await (io.fetch ?? fetch)(`${base}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const data = (await response.json()) as { ok: boolean; result?: unknown; description?: string };
+  if (!data.ok) throw new Error(`hub answered ${response.status}: ${data.description ?? "error"}`);
+  return data.result;
+}
+
+/** Runs one CLI command; returns the process exit code. */
+export async function run(args: string[], io: Io): Promise<number> {
+  const [command, ...rest] = args;
+  const print = (value: unknown) => io.out(typeof value === "string" ? value : JSON.stringify(value, null, 2));
+  switch (command) {
+    case "new-key": {
+      const key = newAppKey();
+      print(`app key (give it to the app, store it as a secret):\n  ${key}\nkeySha256 (put it in the hub config):\n  ${sha256Hex(key)}`);
+      return 0;
+    }
+    case "hash-key": {
+      const key = (await io.readStdin()).trim();
+      if (!key) throw new UsageError("no key on stdin");
+      print(sha256Hex(key));
+      return 0;
+    }
+    case "new-secret":
+      print(randomBytes(32).toString("base64url"));
+      return 0;
+    case "check-config": {
+      const path = rest.find((arg) => !arg.startsWith("--")) ?? io.env.HUB_CONFIG ?? "hub.config.json";
+      const env = rest.includes("--skip-env") ? withPlaceholders(path, io.env) : io.env;
+      try {
+        const config = loadConfig(path, env);
+        print(`${path}: OK`);
+        for (const bot of config.bots.values()) {
+          print(`  bot ${bot.name}: ${bot.transport}, ${bot.routes.length} route(s), token from $${bot.tokenEnv}`);
+        }
+        for (const app of config.apps.values()) {
+          print(`  app ${app.name}: bots [${app.bots.join(", ")}], ${app.deliveryUrl ? `events to ${app.deliveryUrl}` : "send-only"}`);
+        }
+        return 0;
+      } catch (error) {
+        if (error instanceof ConfigError) {
+          print(error.message);
+          return 1;
+        }
+        throw error;
+      }
+    }
+    case "bots":
+      print(await admin(io, "GET", "/admin/bots"));
+      return 0;
+    case "webhook": {
+      const [action, bot] = rest;
+      if (!bot || (action !== "set" && action !== "delete")) throw new UsageError("usage: tg-hub webhook set|delete <bot>");
+      print(await admin(io, action === "set" ? "POST" : "DELETE", `/admin/bots/${encodeURIComponent(bot)}/webhook`));
+      return 0;
+    }
+    case "commands": {
+      const [action, bot] = rest;
+      if (action !== "sync" || !bot) throw new UsageError("usage: tg-hub commands sync <bot>");
+      print(await admin(io, "POST", `/admin/bots/${encodeURIComponent(bot)}/commands`));
+      return 0;
+    }
+    case "queue": {
+      const query = new URLSearchParams({ status: flag(rest, "--status") ?? "dead" });
+      const app = flag(rest, "--app");
+      if (app) query.set("app", app);
+      print(await admin(io, "GET", `/admin/jobs?${query}`));
+      return 0;
+    }
+    case "replay": {
+      const id = flag(rest, "--id");
+      const app = flag(rest, "--app");
+      print(await admin(io, "POST", "/admin/jobs/replay", { ...(id ? { id: Number(id) } : {}), ...(app ? { app } : {}) }));
+      return 0;
+    }
+    case "metrics":
+      print(await admin(io, "GET", "/admin/metrics"));
+      return 0;
+    case "send": {
+      const [bot, chatId, ...words] = rest;
+      if (!bot || !chatId || words.length === 0) throw new UsageError("usage: tg-hub send <bot> <chatId> <text>");
+      const hub = createTelegramHub({ url: required(io.env, "HUB_URL"), appKey: required(io.env, "HUB_APP_KEY"), bot, ...(io.fetch ? { fetch: io.fetch } : {}) });
+      const message = await hub.send({ chatId: /^-?\d+$/.test(chatId) ? Number(chatId) : chatId, text: words.join(" ") });
+      print(`sent message ${message.message_id}`);
+      return 0;
+    }
+    case undefined:
+    case "help":
+    case "--help":
+      print(USAGE);
+      return 0;
+    default:
+      throw new UsageError(`unknown command "${command}"\n\n${USAGE}`);
+  }
+}

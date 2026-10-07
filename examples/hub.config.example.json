@@ -1,0 +1,53 @@
+{
+  "publicUrl": "https://hub.example.com",
+  "bots": {
+    "ops": {
+      "tokenEnv": "OPS_BOT_TOKEN",
+      "access": { "chats": [111111111, -1001234567890] },
+      "roles": { "admin": [111111111] },
+      "routes": [
+        { "command": "status", "description": "État des services", "app": "ops-api" },
+        { "command": "stats", "description": "Statistiques du jour", "app": "ops-api" },
+        { "command": "deploy", "description": "Lancer un déploiement", "app": "agents", "access": { "roles": ["admin"] } },
+        { "callbackPrefix": "rv", "app": "review" },
+        { "startPayload": "link_", "app": "agents" },
+        { "chat": -1001234567890, "thread": 42, "app": "review" },
+        { "update": ["my_chat_member"], "app": ["ops-api", "agents"] },
+        { "app": "ops-api" }
+      ]
+    },
+    "alerts": {
+      "tokenEnv": "ALERTS_BOT_TOKEN",
+      "transport": "polling"
+    }
+  },
+  "apps": {
+    "ops-api": {
+      "keySha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "bots": ["ops", "alerts"],
+      "deliveryUrl": "https://ops-api.example.com/telegram/events",
+      "signingSecretEnv": "OPS_API_SIGNING_SECRET"
+    },
+    "agents": {
+      "keySha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "bots": ["ops"],
+      "deliveryUrl": "https://agents.example.com/telegram/events",
+      "signingSecretEnv": "AGENTS_SIGNING_SECRET"
+    },
+    "review": {
+      "keyEnv": "REVIEW_APP_KEY",
+      "bots": ["ops"],
+      "deliveryUrl": "http://127.0.0.1:3000/events",
+      "signingSecretEnv": "REVIEW_SIGNING_SECRET"
+    },
+    "billing-notifier": {
+      "keySha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "bots": ["alerts"]
+    }
+  },
+  "alerts": { "bot": "alerts", "chatId": 111111111 },
+  "options": {
+    "maxDeliveryAttempts": 10,
+    "promptTtlSeconds": 86400
+  }
+}

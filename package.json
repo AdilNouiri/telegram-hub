@@ -1,0 +1,29 @@
+{
+  "name": "telegram-hub",
+  "private": true,
+  "type": "module",
+  "description": "Central Telegram bot gateway and TypeScript SDK",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/sdk",
+    "packages/gateway",
+    "packages/cli",
+    "examples/basic-app"
+  ],
+  "scripts": {
+    "build": "tsc --build tsconfig.build.json",
+    "typecheck": "tsc --project tsconfig.json",
+    "test": "node --conditions=source --test --test-reporter=spec \"packages/*/test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run build && npm test",
+    "start": "node packages/gateway/dist/main.js",
+    "dev": "node --conditions=source packages/gateway/src/main.ts",
+    "tg-hub": "node packages/cli/dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.1",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,346 @@
+// End-to-end: fake Bot API server <-> gateway <-> app using the SDK (client and receiver). No network.
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { after, before, beforeEach, describe, it } from "node:test";
+import { createTelegramHub, HubApiError, nodeHandler, type AnswerEvent, type HubEvent, type TelegramHub } from "@telegram-hub/sdk";
+import {
+  ADMIN_KEY,
+  APP_KEY,
+  baseConfig,
+  BOT_TOKEN,
+  callbackUpdate,
+  ENV,
+  FLOOD_CHAT,
+  GROUP,
+  MEMBER,
+  memberUpdate,
+  messageUpdate,
+  OTHER_APP_KEY,
+  OWNER,
+  SIGNING_SECRET,
+  STRANGER,
+  startFakeTelegram,
+  startHub,
+  type FakeTelegram,
+  type TestHub,
+} from "./helpers.ts";
+
+async function startSdkApp() {
+  const events: HubEvent[] = [];
+  const server: Server = createServer(nodeHandler({ signingSecret: SIGNING_SECRET }, (event) => void events.push(event)));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, events, close: () => new Promise<void>((r) => server.close(() => r())) };
+}
+
+describe("end to end", () => {
+  let telegram: FakeTelegram;
+  let app: Awaited<ReturnType<typeof startSdkApp>>;
+  let hub: TestHub;
+  let sdk: TelegramHub;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startSdkApp();
+    const config = baseConfig(app.url, { alerts: { bot: "ops", chatId: OWNER } });
+    hub = await startHub(telegram, config);
+    sdk = createTelegramHub({ url: hub.url, appKey: APP_KEY, bot: "ops" });
+  });
+  after(async () => {
+    await hub.close();
+    await app.close();
+    await telegram.close();
+  });
+  beforeEach(() => {
+    app.events.length = 0;
+    telegram.calls.length = 0;
+  });
+
+  async function deliver(update: Parameters<TestHub["webhook"]>[0]) {
+    const response = await hub.webhook(update);
+    assert.equal(response.status, 200);
+    await hub.drain();
+  }
+
+  async function pressAndDrain(data: string, options: Parameters<typeof callbackUpdate>[1]) {
+    await deliver(callbackUpdate(data, options));
+  }
+
+  it("rejects webhook calls with a missing or wrong secret token", async () => {
+    assert.equal((await hub.webhook(messageUpdate("x"), null)).status, 401);
+    assert.equal((await hub.webhook(messageUpdate("x"), "wrong")).status, 401);
+    await hub.drain();
+    assert.equal(app.events.length, 0);
+  });
+
+  it("delivers a command as a typed event and lets the app reply through the SDK", async () => {
+    await deliver(messageUpdate("/status@hub_test_bot now"));
+    const event = app.events[0]!;
+    assert.equal(event.type, "command");
+    assert.equal(event.type === "command" && event.command, "status");
+    assert.equal(event.type === "command" && event.args, "now");
+    assert.match(event.id, /^ops:\d+$/);
+
+    const sent = await sdk.send({ chatId: OWNER, text: "OK", silent: true, threadId: 5, replyToMessageId: 3 });
+    assert.equal(typeof sent.message_id, "number");
+    const call = telegram.callsTo("sendMessage")[0]!;
+    assert.equal(call.token, BOT_TOKEN, "the hub uses the bot token; the app never sees it");
+    assert.deepEqual(call.params, { chat_id: OWNER, text: "OK", disable_notification: true, message_thread_id: 5, reply_parameters: { message_id: 3 } });
+  });
+
+  it("drops duplicate update ids", async () => {
+    const update = messageUpdate("once");
+    await deliver(update);
+    await deliver(update);
+    assert.equal(app.events.length, 1);
+  });
+
+  it("drops updates from chats outside the access list", async () => {
+    await deliver(messageUpdate("intruder", { chatId: STRANGER }));
+    assert.equal(app.events.length, 0);
+    assert.ok(hub.logs.some((line) => line.includes('"reason":"unauthorized"') && line.includes('"level":"debug"')));
+  });
+
+  it("fans member updates out to every app of the route", async () => {
+    await deliver(memberUpdate(OWNER, "kicked"));
+    assert.equal(app.events.length, 2, "ops and other share the app server");
+    assert.ok(app.events.every((event) => event.type === "member" && event.newStatus === "kicked" && event.scope === "bot"));
+  });
+
+  it("refuses empty or whitespace-only text and captions with a 400", async () => {
+    await assert.rejects(sdk.send({ chatId: OWNER, text: "  \n " }), (error: HubApiError) => error.status === 400 && /text must be a non-empty string/.test(error.description));
+    await assert.rejects(sdk.sendPhoto({ chatId: OWNER, file: "https://example.com/a.png", caption: " " }), (error: HubApiError) => error.status === 400);
+    await assert.rejects(sdk.ask({ chatId: OWNER, text: "", options: ["a"] }), (error: HubApiError) => error.status === 400);
+    assert.equal(telegram.calls.length, 0);
+  });
+
+  it("enforces callback prefixes, the 64-byte callback_data limit, the method allow-list, chats and bots", async () => {
+    await assert.rejects(sdk.send({ chatId: OWNER, text: "x", buttons: [[{ text: "b", data: "zz:1" }]] }), (error: HubApiError) => error.status === 400 && /callback prefix/.test(error.description));
+    await assert.rejects(sdk.send({ chatId: OWNER, text: "x", buttons: [[{ text: "b", data: `rv:${"x".repeat(62)}` }]] }), (error: HubApiError) => /64 bytes/.test(error.description));
+    await sdk.send({ chatId: OWNER, text: "x", buttons: [[{ text: "Approve", data: "rv:approve:1" }]] });
+    await assert.rejects(sdk.call("setWebhook", { url: "https://evil.example" }), (error: HubApiError) => error.status === 403);
+    await assert.rejects(sdk.call("getUpdates", {}), (error: HubApiError) => error.status === 403);
+    await assert.rejects(sdk.send({ chatId: STRANGER, text: "x" }), (error: HubApiError) => error.status === 403);
+    await assert.rejects(sdk.send({ chatId: OWNER, text: "x", bot: "nope" }), (error: HubApiError) => error.status === 404);
+    const bad = createTelegramHub({ url: hub.url, appKey: "thk_wrong", bot: "ops" });
+    await assert.rejects(bad.send({ chatId: OWNER, text: "x" }), (error: HubApiError) => error.status === 401);
+  });
+
+  it("routes an app's own button presses to it by callback prefix", async () => {
+    await pressAndDrain("rv:approve:1", {});
+    const event = app.events[0]!;
+    assert.equal(event.type, "callback");
+    assert.equal(event.type === "callback" && event.data, "rv:approve:1");
+    await sdk.answer({ callbackQueryId: event.type === "callback" ? event.callbackQueryId : "", text: "Noted" });
+    assert.equal(telegram.callsTo("answerCallbackQuery").length, 1);
+  });
+
+  it("routes a reply to an app's message back to that app", async () => {
+    const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY, bot: "ops" });
+    const sent = await other.send({ chatId: OWNER, text: "Reply to me" });
+    await deliver(messageUpdate("my reply", { replyTo: sent.message_id }));
+    assert.equal(app.events.length, 1);
+    const event = app.events[0]!;
+    assert.equal(event.type === "message" && event.replyToMessageId, sent.message_id);
+  });
+
+  it("splits plain text above 4096 characters and keeps the keyboard on the last part", async () => {
+    const text = `${"a".repeat(4000)}\n${"b".repeat(4000)}\n${"c".repeat(100)}`;
+    const last = await sdk.send({ chatId: OWNER, text, buttons: [[{ text: "ok", data: "rv:1" }]] });
+    const calls = telegram.callsTo("sendMessage");
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((call) => (call.params.text as string).length <= 4096));
+    assert.equal(calls.map((call) => call.params.text).join("\n"), text);
+    assert.ok(calls[2]!.params.reply_markup !== undefined && calls[0]!.params.reply_markup === undefined);
+    assert.equal(last.text, calls[2]!.params.text, "the SDK returns the last part");
+  });
+
+  it("retries once after a Telegram 429 within the wait budget", async () => {
+    telegram.failNext("sendMessage", { error_code: 429, description: "Too Many Requests: retry after 1", retry_after: 1 });
+    const started = Date.now();
+    await sdk.send({ chatId: MEMBER, text: "after flood wait" });
+    assert.ok(Date.now() - started >= 900);
+    assert.equal(telegram.callsTo("sendMessage").length, 2);
+  });
+
+  it("returns 429 with retry_after when Telegram asks for a wait beyond the budget", async () => {
+    telegram.failNext("sendMessage", { error_code: 429, description: "Too Many Requests: retry after 120", retry_after: 120 });
+    await assert.rejects(sdk.send({ chatId: FLOOD_CHAT, text: "flood" }), (error: HubApiError) => error.status === 429 && error.retryAfter === 120);
+  });
+
+  it("ask: one-shot buttons, answer event, callback answered, message edited, second tap refused", async () => {
+    const prompt = await sdk.ask({ chatId: OWNER, text: "Deploy?", options: ["Yes", { label: "No", value: "no" }], metadata: { build: 7 } });
+    const sent = telegram.callsTo("sendMessage").at(-1)!;
+    const keyboard = (sent.params.reply_markup as { inline_keyboard: { text: string; callback_data: string }[][] }).inline_keyboard;
+    assert.deepEqual(keyboard.map((row) => row[0]!.text), ["Yes", "No"]);
+    assert.ok(keyboard.every((row) => Buffer.byteLength(row[0]!.callback_data) <= 64));
+
+    const data = keyboard[1]![0]!.callback_data;
+    await pressAndDrain(data, { messageId: prompt.messageId, text: "Deploy?" });
+    await pressAndDrain(data, { messageId: prompt.messageId, text: "Deploy?" });
+    const answers = app.events.filter((event): event is AnswerEvent => event.type === "answer");
+    assert.equal(answers.length, 1, "a double tap produces a single answer");
+    assert.deepEqual(answers[0]!.option, { index: 1, label: "No", value: "no", terminal: true });
+    assert.equal(answers[0]!.closed, true);
+    assert.deepEqual(answers[0]!.metadata, { build: 7 });
+
+    const callbackAnswers = telegram.callsTo("answerCallbackQuery").map((call) => call.params.text);
+    assert.deepEqual(callbackAnswers, ["No", "Déjà traité."]);
+    const edit = telegram.callsTo("editMessageText")[0]!;
+    assert.equal(edit.params.text, "Deploy?\n\n→ No (Alice)");
+    assert.deepEqual(edit.params.reply_markup, { inline_keyboard: [] });
+    assert.equal((await sdk.getPrompt(prompt.promptId)).status, "closed");
+  });
+
+  it("ignores a redelivered callback query id even under a new update id", async () => {
+    const prompt = await sdk.prompt({ chatId: OWNER, text: "Pick", mode: "persistent", options: [{ label: "A" }] });
+    const data = `h:${prompt.promptId}:1:0`;
+    await pressAndDrain(data, { messageId: prompt.messageId, callbackId: "same-callback" });
+    await pressAndDrain(data, { messageId: prompt.messageId, callbackId: "same-callback" });
+    assert.equal(app.events.length, 1);
+  });
+
+  it("persistent action message: multi-step edits, stale buttons refused, role-gated terminal action fires once", async () => {
+    const prompt = await sdk.prompt({
+      chatId: GROUP,
+      text: "Batch 42",
+      mode: "persistent",
+      options: [
+        [{ label: "Pick contact", value: "pick" }, { label: "Reset CC", value: "reset" }],
+        [{ label: "Post", value: "post", terminal: true, role: "admin" }, { label: "Reject", value: "reject", terminal: true }],
+      ],
+    });
+    const press = (index: number, version: number, userId: number) =>
+      pressAndDrain(`h:${prompt.promptId}:${version}:${index}`, { chatId: GROUP, userId, messageId: prompt.messageId, text: "Batch 42" });
+
+    await press(0, 1, MEMBER);
+    assert.equal(app.events.length, 1);
+    const pick = app.events[0] as AnswerEvent;
+    assert.equal(pick.option?.value, "pick");
+    assert.equal(pick.closed, false);
+
+    // The app reacts by editing the text and replacing the buttons (new version).
+    const updated = await sdk.updatePrompt(prompt.promptId, {
+      text: "Batch 42\nCC: @someone",
+      options: [[{ label: "Reset CC", value: "reset" }], [{ label: "Post", value: "post", terminal: true, role: "admin" }]],
+    });
+    assert.equal(updated.status, "open");
+    await press(0, 1, MEMBER);
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Ce message a changé, réessayez.");
+    assert.equal(app.events.length, 1);
+
+    await press(1, 2, MEMBER);
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action non autorisée.");
+    assert.equal(app.events.length, 1, "a member without the admin role cannot post");
+
+    await Promise.all([press(1, 2, OWNER), press(1, 2, OWNER)]);
+    const posts = app.events.filter((event) => event.type === "answer" && event.option?.value === "post");
+    assert.equal(posts.length, 1, "the billing-critical click is delivered once");
+    assert.equal((await sdk.getPrompt(prompt.promptId)).status, "closed");
+    await assert.rejects(sdk.updatePrompt(prompt.promptId, { text: "late" }), (error: HubApiError) => error.status === 409);
+  });
+
+  it("closePrompt removes the buttons and later presses are refused", async () => {
+    const prompt = await sdk.prompt({ chatId: OWNER, text: "Q", mode: "persistent", options: [{ label: "A" }] });
+    await sdk.closePrompt(prompt.promptId, { text: "Done" });
+    assert.deepEqual(telegram.callsTo("editMessageText").at(-1)!.params, { chat_id: OWNER, message_id: prompt.messageId, text: "Done", reply_markup: { inline_keyboard: [] } });
+    await pressAndDrain(`h:${prompt.promptId}:1:0`, { messageId: prompt.messageId });
+    assert.equal(app.events.length, 0);
+  });
+
+  it("an expired prompt answers 'expired' and produces no event", async () => {
+    const prompt = await sdk.ask({ chatId: OWNER, text: "Quick?", options: ["Yes"], ttlSeconds: 0.05 });
+    await sleep(80);
+    await pressAndDrain(`h:${prompt.promptId}:1:0`, { messageId: prompt.messageId });
+    assert.equal(app.events.length, 0);
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Cette question a expiré.");
+  });
+
+  it("askText: ForceReply, then the reply arrives as a text answer tied to the prompt", async () => {
+    const prompt = await sdk.askText({ chatId: OWNER, text: "Contact name?", placeholder: "@name" });
+    assert.deepEqual(telegram.callsTo("sendMessage").at(-1)!.params.reply_markup, { force_reply: true, input_field_placeholder: "@name" });
+    await deliver(messageUpdate("@someone", { replyTo: prompt.messageId }));
+    const answer = app.events[0] as AnswerEvent;
+    assert.equal(answer.type, "answer");
+    assert.equal(answer.kind, "text");
+    assert.equal(answer.text, "@someone");
+    assert.equal(answer.promptId, prompt.promptId);
+    // The prompt is closed: a second reply is an ordinary reply to the app's message.
+    await deliver(messageUpdate("again", { replyTo: prompt.messageId }));
+    assert.equal(app.events[1]!.type, "message");
+  });
+
+  it("delivers file metadata and serves the download through the hub", async () => {
+    await deliver(messageUpdate("", { extra: { text: undefined, caption: "invoice", document: { file_id: "F1", file_unique_id: "U1", file_size: 11, file_name: "a.pdf", mime_type: "application/pdf" } } }));
+    const event = app.events[0]!;
+    assert.equal(event.type, "message");
+    assert.deepEqual(event.type === "message" && event.files, [{ kind: "document", fileId: "F1", fileUniqueId: "U1", fileSize: 11, fileName: "a.pdf", mimeType: "application/pdf" }]);
+    const bytes = await sdk.downloadFile("F1");
+    assert.equal(Buffer.from(bytes).toString(), "hello-file!");
+  });
+
+  it("broadcasts through the queue with per-chat results", async () => {
+    telegram.failNext("sendMessage", { error_code: 403, description: "Forbidden: bot was blocked by the user" });
+    const started = await sdk.broadcast({ chatIds: [OWNER, MEMBER], params: { text: "Maintenance at 22:00" } });
+    assert.equal(started.pending, 2);
+    await hub.drain();
+    const status = await sdk.getBroadcast(started.broadcastId);
+    assert.equal(status.sent, 1);
+    assert.equal(status.failed, 1);
+    assert.ok(status.results.some((result) => result.status === "failed" && /blocked/.test(result.error ?? "")));
+    assert.ok(status.results.some((result) => result.status === "sent" && typeof result.messageId === "number"));
+  });
+
+  it("dead letters raise an alert in the alert chat, and metrics report them", async () => {
+    const failingConfig = baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } });
+    const failing = await startHub(telegram, failingConfig, ENV);
+    try {
+      await failing.webhook(messageUpdate("nobody listens"));
+      await failing.drain();
+      const alert = telegram.callsTo("sendMessage").find((call) => String(call.params.text).startsWith("[telegram-hub]"));
+      assert.ok(alert, "alert message sent");
+      assert.equal(alert.params.chat_id, OWNER);
+      const metrics = await failing.api("GET", "/admin/metrics", undefined, ADMIN_KEY);
+      assert.equal(metrics.body.result.queue.deliver.dead, 1);
+      assert.equal(metrics.body.result.counters.alertsSent, 1);
+    } finally {
+      await failing.close();
+    }
+  });
+
+  it("never logs tokens, keys or message text", () => {
+    const all = hub.logs.join("\n");
+    assert.ok(!all.includes(BOT_TOKEN));
+    assert.ok(!all.includes(APP_KEY));
+    assert.ok(!all.includes("Maintenance at 22:00"));
+  });
+});
+
+describe("polling transport", () => {
+  it("consumes getUpdates as the single poller and delivers events", async () => {
+    const telegram = await startFakeTelegram();
+    const app = await startSdkApp();
+    const config = baseConfig(app.url);
+    delete (config as { publicUrl?: string }).publicUrl;
+    const hub = await startHub(telegram, config);
+    try {
+      const update = messageUpdate("/status");
+      telegram.pendingUpdates.push(update);
+      await hub.hub.start();
+      for (let i = 0; i < 100 && app.events.length === 0; i++) {
+        await hub.drain();
+        await sleep(20);
+      }
+      assert.equal(app.events.length, 1);
+      assert.equal(telegram.callsTo("deleteWebhook").length, 1, "webhook removed before polling");
+      assert.deepEqual(telegram.callsTo("setMyCommands")[0]!.params, { commands: [{ command: "status", description: "Service status" }] });
+      const later = telegram.callsTo("getUpdates").at(-1)!;
+      assert.equal(later.params.offset, update.update_id + 1);
+    } finally {
+      await hub.close();
+      await app.close();
+      await telegram.close();
+    }
+  });
+});

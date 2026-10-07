@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+data
+tmp
+.git
+.env*
+*.sqlite*

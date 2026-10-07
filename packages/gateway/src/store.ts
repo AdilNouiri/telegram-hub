@@ -1,0 +1,326 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import type { PromptOption } from "@telegram-hub/sdk";
+
+export type JobKind = "deliver" | "send";
+/** pending: waiting or retrying; done: succeeded; failed: permanent Telegram refusal; dead: out of retries. */
+export type JobStatus = "pending" | "done" | "failed" | "dead";
+
+export interface JobRow {
+  id: number;
+  kind: JobKind;
+  app: string;
+  bot: string;
+  order_key: string | null;
+  group_id: string | null;
+  payload: string;
+  status: JobStatus;
+  attempts: number;
+  next_at: number;
+  last_error: string | null;
+  result: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PromptRow {
+  id: string;
+  app: string;
+  bot: string;
+  chat_id: number;
+  thread_id: number | null;
+  message_id: number;
+  kind: "buttons" | "text";
+  mode: "once" | "persistent";
+  version: number;
+  options: string;
+  role: string | null;
+  metadata: string | null;
+  status: "open" | "closed" | "expired";
+  created_at: number;
+  expires_at: number;
+}
+
+export interface StoredOption extends PromptOption {
+  value: string;
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS seen (
+  bot TEXT NOT NULL,
+  key TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (bot, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL,
+  app TEXT NOT NULL,
+  bot TEXT NOT NULL,
+  order_key TEXT,
+  group_id TEXT,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER NOT NULL,
+  last_error TEXT,
+  result TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS jobs_due ON jobs (status, next_at);
+CREATE INDEX IF NOT EXISTS jobs_order ON jobs (order_key, status, id);
+CREATE INDEX IF NOT EXISTS jobs_group ON jobs (group_id);
+CREATE TABLE IF NOT EXISTS prompts (
+  id TEXT PRIMARY KEY,
+  app TEXT NOT NULL,
+  bot TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  thread_id INTEGER,
+  message_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  options TEXT NOT NULL,
+  role TEXT,
+  metadata TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS prompts_message ON prompts (bot, chat_id, message_id);
+CREATE INDEX IF NOT EXISTS prompts_expiry ON prompts (status, expires_at);
+CREATE TABLE IF NOT EXISTS sent (
+  bot TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  message_id INTEGER NOT NULL,
+  app TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (bot, chat_id, message_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS kv (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+
+/**
+ * All durable state lives in one SQLite file. A single gateway process owns it:
+ * the queue workers, the update de-duplication and the polling offsets assume no second writer.
+ */
+export class Store {
+  readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.db = new DatabaseSync(path);
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
+    this.db.exec(SCHEMA);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private readonly statements = new Map<string, StatementSync>();
+
+  private statement(sql: string): StatementSync {
+    let statement = this.statements.get(sql);
+    if (!statement) this.statements.set(sql, (statement = this.db.prepare(sql)));
+    return statement;
+  }
+
+  private run(sql: string, ...params: SQLInputValue[]) {
+    return this.statement(sql).run(...params);
+  }
+
+  private get<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
+    return this.statement(sql).get(...params) as T | undefined;
+  }
+
+  private all<T>(sql: string, ...params: SQLInputValue[]): T[] {
+    return this.statement(sql).all(...params) as T[];
+  }
+
+  /** Records a key; returns false when it was already recorded (a duplicate). */
+  markSeen(bot: string, key: string, now: number): boolean {
+    return this.run("INSERT OR IGNORE INTO seen (bot, key, at) VALUES (?, ?, ?)", bot, key, now).changes > 0;
+  }
+
+  // -- jobs -----------------------------------------------------------------
+
+  enqueue(job: { kind: JobKind; app: string; bot: string; orderKey?: string; groupId?: string; payload: unknown; now: number }): number {
+    const result = this.run(
+      "INSERT INTO jobs (kind, app, bot, order_key, group_id, payload, next_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      job.kind,
+      job.app,
+      job.bot,
+      job.orderKey ?? null,
+      job.groupId ?? null,
+      JSON.stringify(job.payload),
+      job.now,
+      job.now,
+      job.now,
+    );
+    return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * Pending jobs that are due, oldest first. A job is skipped while an older pending job
+   * shares its order key, which keeps per-chat order even when a job is waiting to retry.
+   */
+  dueJobs(now: number, limit: number): JobRow[] {
+    return this.all<JobRow>(
+      `SELECT * FROM jobs AS j
+       WHERE j.status = 'pending' AND j.next_at <= ?
+         AND (j.order_key IS NULL OR NOT EXISTS (
+           SELECT 1 FROM jobs AS older
+           WHERE older.order_key = j.order_key AND older.status = 'pending' AND older.id < j.id))
+       ORDER BY j.id LIMIT ?`,
+      now,
+      limit,
+    );
+  }
+
+  nextDueAt(): number | undefined {
+    return this.get<{ at: number | null }>("SELECT MIN(next_at) AS at FROM jobs WHERE status = 'pending'")?.at ?? undefined;
+  }
+
+  getJob(id: number): JobRow | undefined {
+    return this.get<JobRow>("SELECT * FROM jobs WHERE id = ?", id);
+  }
+
+  finishJob(id: number, status: Exclude<JobStatus, "pending">, now: number, details: { error?: string; result?: unknown } = {}): void {
+    this.run(
+      "UPDATE jobs SET status = ?, last_error = ?, result = ?, updated_at = ?, attempts = attempts + 1 WHERE id = ?",
+      status,
+      details.error ?? null,
+      details.result === undefined ? null : JSON.stringify(details.result),
+      now,
+      id,
+    );
+  }
+
+  /** Schedules a retry. `countAttempt` is false for Telegram flood waits, which are not failures. */
+  rescheduleJob(id: number, nextAt: number, error: string, now: number, countAttempt: boolean): void {
+    this.run(
+      `UPDATE jobs SET next_at = ?, last_error = ?, updated_at = ?, attempts = attempts + ? WHERE id = ?`,
+      nextAt,
+      error,
+      now,
+      countAttempt ? 1 : 0,
+      id,
+    );
+  }
+
+  jobCounts(): { kind: JobKind; status: JobStatus; count: number }[] {
+    return this.all("SELECT kind, status, COUNT(*) AS count FROM jobs GROUP BY kind, status ORDER BY kind, status");
+  }
+
+  listJobs(filter: { status: JobStatus; app?: string; limit: number }): JobRow[] {
+    if (filter.app) return this.all<JobRow>("SELECT * FROM jobs WHERE status = ? AND app = ? ORDER BY id DESC LIMIT ?", filter.status, filter.app, filter.limit);
+    return this.all<JobRow>("SELECT * FROM jobs WHERE status = ? ORDER BY id DESC LIMIT ?", filter.status, filter.limit);
+  }
+
+  /** Puts dead jobs back in the queue with a fresh attempt budget. Returns how many were replayed. */
+  replayDead(now: number, filter: { id?: number; app?: string }): number {
+    if (filter.id !== undefined) {
+      return Number(this.run("UPDATE jobs SET status = 'pending', attempts = 0, next_at = ?, updated_at = ? WHERE id = ? AND status = 'dead'", now, now, filter.id).changes);
+    }
+    if (filter.app) {
+      return Number(this.run("UPDATE jobs SET status = 'pending', attempts = 0, next_at = ?, updated_at = ? WHERE app = ? AND status = 'dead'", now, now, filter.app).changes);
+    }
+    return Number(this.run("UPDATE jobs SET status = 'pending', attempts = 0, next_at = ?, updated_at = ? WHERE status = 'dead'", now, now).changes);
+  }
+
+  jobsInGroup(groupId: string, app: string): JobRow[] {
+    return this.all<JobRow>("SELECT * FROM jobs WHERE group_id = ? AND app = ? ORDER BY id", groupId, app);
+  }
+
+  // -- prompts --------------------------------------------------------------
+
+  insertPrompt(prompt: Omit<PromptRow, "status" | "version">): void {
+    this.run(
+      `INSERT INTO prompts (id, app, bot, chat_id, thread_id, message_id, kind, mode, options, role, metadata, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      prompt.id,
+      prompt.app,
+      prompt.bot,
+      prompt.chat_id,
+      prompt.thread_id,
+      prompt.message_id,
+      prompt.kind,
+      prompt.mode,
+      prompt.options,
+      prompt.role,
+      prompt.metadata,
+      prompt.created_at,
+      prompt.expires_at,
+    );
+  }
+
+  getPrompt(id: string): PromptRow | undefined {
+    return this.get<PromptRow>("SELECT * FROM prompts WHERE id = ?", id);
+  }
+
+  promptForMessage(bot: string, chatId: number, messageId: number): PromptRow | undefined {
+    return this.get<PromptRow>("SELECT * FROM prompts WHERE bot = ? AND chat_id = ? AND message_id = ? ORDER BY created_at DESC LIMIT 1", bot, chatId, messageId);
+  }
+
+  /** Atomically moves an open prompt to `status`; false when it was no longer open (a concurrent or repeated answer). */
+  closePrompt(id: string, status: "closed" | "expired"): boolean {
+    return this.run("UPDATE prompts SET status = ? WHERE id = ? AND status = 'open'", status, id).changes > 0;
+  }
+
+  setPromptOptions(id: string, options: string): number {
+    this.run("UPDATE prompts SET options = ?, version = version + 1 WHERE id = ?", options, id);
+    return this.getPrompt(id)?.version ?? 0;
+  }
+
+  expiredPrompts(now: number, limit: number): PromptRow[] {
+    return this.all<PromptRow>("SELECT * FROM prompts WHERE status = 'open' AND expires_at <= ? LIMIT ?", now, limit);
+  }
+
+  // -- messages sent by apps ------------------------------------------------
+
+  recordSent(bot: string, chatId: number, messageId: number, app: string, now: number): void {
+    this.run("INSERT OR REPLACE INTO sent (bot, chat_id, message_id, app, at) VALUES (?, ?, ?, ?, ?)", bot, chatId, messageId, app, now);
+  }
+
+  senderOf(bot: string, chatId: number, messageId: number): string | undefined {
+    return this.get<{ app: string }>("SELECT app FROM sent WHERE bot = ? AND chat_id = ? AND message_id = ?", bot, chatId, messageId)?.app;
+  }
+
+  // -- misc -----------------------------------------------------------------
+
+  getValue(key: string): string | undefined {
+    return this.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)?.value;
+  }
+
+  setValue(key: string, value: string): void {
+    this.run("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  /** Deletes history older than `before`: seen keys, finished jobs, sent-message records and closed prompts. */
+  prune(before: number): void {
+    this.transaction(() => {
+      this.run("DELETE FROM seen WHERE at < ?", before);
+      this.run("DELETE FROM jobs WHERE status IN ('done', 'failed') AND updated_at < ?", before);
+      this.run("DELETE FROM sent WHERE at < ?", before);
+      this.run("DELETE FROM prompts WHERE status != 'open' AND expires_at < ?", before);
+    });
+  }
+}

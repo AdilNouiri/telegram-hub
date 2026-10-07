@@ -1,0 +1,12 @@
+{
+  "name": "telegram-hub-example-basic-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --conditions=source app.ts"
+  },
+  "dependencies": {
+    "@telegram-hub/sdk": "0.1.0"
+  }
+}

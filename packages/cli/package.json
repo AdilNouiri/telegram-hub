@@ -1,0 +1,24 @@
+{
+  "name": "@telegram-hub/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "tg-hub: keys, configuration checks and admin commands for a Telegram Hub gateway",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "tg-hub": "./dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/main.ts",
+      "default": "./dist/main.js"
+    }
+  },
+  "dependencies": {
+    "@telegram-hub/gateway": "0.1.0",
+    "@telegram-hub/sdk": "0.1.0"
+  }
+}

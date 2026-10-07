@@ -1,0 +1,24 @@
+{
+  "name": "@telegram-hub/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Telegram Hub gateway: owns bot tokens and webhooks, routes updates to apps, sends on their behalf",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/hub.ts",
+      "types": "./dist/hub.d.ts",
+      "default": "./dist/hub.js"
+    }
+  },
+  "bin": {
+    "telegram-hub-gateway": "./dist/main.js"
+  },
+  "dependencies": {
+    "@telegram-hub/sdk": "0.1.0"
+  }
+}

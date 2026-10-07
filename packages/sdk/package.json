@@ -1,0 +1,24 @@
+{
+  "name": "@telegram-hub/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client and webhook receiver for apps talking to a Telegram Hub gateway",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false
+}

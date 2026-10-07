@@ -1,0 +1,72 @@
+import type { TgUpdate } from "@telegram-hub/sdk";
+import type { HubContext } from "./context.ts";
+import { buildEvent } from "./events.ts";
+import { answerCallback, handlePromptPress, handlePromptReply, UI_TEXT, type Effect } from "./prompts.ts";
+import { route, type RouteLookups } from "./router.ts";
+
+function lookups(ctx: HubContext, botName: string): RouteLookups {
+  return {
+    textPromptFor(chatId, messageId) {
+      const row = ctx.store.promptForMessage(botName, chatId, messageId);
+      return row && row.kind === "text" && row.status === "open" ? row.id : undefined;
+    },
+    senderOf(chatId, messageId) {
+      const app = ctx.store.senderOf(botName, chatId, messageId);
+      const config = app ? ctx.config.apps.get(app) : undefined;
+      return config?.deliveryUrl && config.bots.includes(botName) ? app : undefined;
+    },
+  };
+}
+
+/**
+ * Takes one update from Telegram (webhook or polling): drops duplicates, routes it and queues
+ * the resulting events, all in one transaction. Returns the Telegram calls to make afterwards.
+ */
+export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effect[] {
+  const bot = ctx.bots.get(botName)!;
+  const now = ctx.now();
+  ctx.metrics.updatesReceived++;
+  bot.lastUpdateAt = now;
+  const effects = ctx.store.transaction((): Effect[] => {
+    if (!ctx.store.markSeen(botName, `u:${update.update_id}`, now)) {
+      ctx.metrics.updatesDuplicate++;
+      return [];
+    }
+    const callback = update.callback_query;
+    // A callback query id is unique per button press; seeing it twice means a redelivery.
+    if (callback && !ctx.store.markSeen(botName, `cb:${callback.id}`, now)) {
+      ctx.metrics.updatesDuplicate++;
+      return [];
+    }
+    const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
+    switch (decision.action) {
+      case "drop": {
+        const fields = { bot: botName, update: update.update_id, chat: decision.classified?.chat?.id, user: decision.classified?.from?.id, reason: decision.reason };
+        if (decision.reason === "unauthorized") ctx.metrics.updatesUnauthorized++;
+        else ctx.metrics.updatesUnrouted++;
+        ctx.log.debug("update dropped", fields);
+        // Answer the callback anyway, otherwise the user's button keeps spinning.
+        return callback ? [answerCallback(ctx, botName, callback.id, decision.reason === "unauthorized" ? UI_TEXT.notAllowed : undefined)] : [];
+      }
+      case "prompt-press":
+        return handlePromptPress(ctx, botName, update, decision.classified, decision);
+      case "prompt-reply":
+        handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
+        return [];
+      case "deliver": {
+        const event = buildEvent(botName, update, decision.classified, now, decision.replyToMessageId);
+        for (const app of decision.apps) {
+          ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
+          ctx.metrics.eventsQueued++;
+        }
+        return [];
+      }
+    }
+  });
+  ctx.kickQueue();
+  return effects;
+}
+
+export async function runEffects(effects: Effect[]): Promise<void> {
+  for (const effect of effects) await effect();
+}
