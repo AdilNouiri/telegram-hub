@@ -181,6 +181,10 @@ npm run check   # typecheck + build + tests (node:test) : la seule porte, échou
 npm run dev     # lance le hub depuis les sources (HUB_CONFIG, tokens… dans l'environnement)
 ```
 
+Le même `npm run check` tourne sur GitHub Actions à chaque push sur `main` et sur chaque pull
+request : `.github/workflows/ci.yml` appelle le workflow partagé `node-check.yml` du dépôt
+`AdilNouiri/.github`.
+
 Structure :
 
 ```
