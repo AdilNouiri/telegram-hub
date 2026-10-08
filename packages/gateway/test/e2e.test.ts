@@ -74,6 +74,14 @@ describe("end to end", () => {
     assert.equal(app.events.length, 0);
   });
 
+  it("answers 404 to a path with malformed percent-encoding and keeps serving", async () => {
+    for (const method of ["GET", "POST"]) {
+      const response = await fetch(`${hub.url}/telegram/%ZZ/webhook`, { method, signal: AbortSignal.timeout(5_000) });
+      assert.equal(response.status, 404);
+    }
+    assert.equal((await fetch(`${hub.url}/healthz`, { signal: AbortSignal.timeout(5_000) })).status, 200);
+  });
+
   it("delivers a command as a typed event and lets the app reply through the SDK", async () => {
     await deliver(messageUpdate("/status@hub_test_bot now"));
     const event = app.events[0]!;
@@ -94,6 +102,25 @@ describe("end to end", () => {
     await deliver(update);
     await deliver(update);
     assert.equal(app.events.length, 1);
+  });
+
+  it("acknowledges an update it cannot process, records the failure and drops its redelivery", async () => {
+    const update = memberUpdate(OWNER, "kicked");
+    delete (update.my_chat_member as { new_chat_member?: unknown }).new_chat_member;
+    const counters = async () => (await hub.api("GET", "/admin/metrics", undefined, ADMIN_KEY)).body.result.counters as Record<string, number>;
+    const before = await counters();
+
+    assert.equal((await hub.webhook(update)).status, 200);
+    assert.equal((await hub.webhook(update)).status, 200, "the redelivery is acknowledged too");
+    await hub.drain();
+    assert.equal(app.events.length, 0);
+
+    const after = await counters();
+    assert.equal(after.updatesReceived! - before.updatesReceived!, 2);
+    assert.equal(after.updatesDuplicate! - before.updatesDuplicate!, 1, "the redelivery is dropped as a duplicate");
+    const metrics = await hub.api("GET", "/admin/metrics", undefined, ADMIN_KEY);
+    assert.match(metrics.body.result.bots.ops.lastError.message, new RegExp(`^update ${update.update_id}: .+`));
+    assert.ok(hub.logs.some((line) => line.includes('"level":"error"') && line.includes(`"update":${update.update_id}`)));
   });
 
   it("drops updates from chats outside the access list", async () => {
@@ -255,6 +282,16 @@ describe("end to end", () => {
     await pressAndDrain(`h:${prompt.promptId}:1:0`, { messageId: prompt.messageId });
     assert.equal(app.events.length, 0);
     assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Cette question a expiré.");
+  });
+
+  it("refuses a prompt button press whose callback query has no sender", async () => {
+    const prompt = await sdk.ask({ chatId: OWNER, text: "Confirm?", options: ["Yes"] });
+    const update = callbackUpdate(`h:${prompt.promptId}:1:0`, { messageId: prompt.messageId });
+    delete (update.callback_query as { from?: unknown }).from;
+    await deliver(update);
+    assert.equal(app.events.length, 0);
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action non autorisée.");
+    assert.equal((await sdk.getPrompt(prompt.promptId)).status, "open");
   });
 
   it("askText: ForceReply, then the reply arrives as a text answer tied to the prompt", async () => {

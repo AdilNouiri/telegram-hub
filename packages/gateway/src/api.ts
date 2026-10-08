@@ -59,8 +59,8 @@ async function handleWebhook(ctx: HubContext, req: IncomingMessage, res: ServerR
     throw new HttpError(400, "body is not valid JSON");
   }
   if (!Number.isSafeInteger(update?.update_id)) throw new HttpError(400, "not a Telegram update");
-  // Answer only after the update is committed (on failure Telegram redelivers it),
-  // but before the follow-up Telegram calls, so a slow Bot API never delays the webhook.
+  // Answer only after the update is committed (a storage failure leaves it unacknowledged, so
+  // Telegram redelivers it), but before the follow-up Telegram calls, so a slow Bot API never delays the webhook.
   const effects = ingest(ctx, botName, update);
   sendJson(res, 200, { ok: true });
   if (effects.length === 0) return;
@@ -70,8 +70,13 @@ async function handleWebhook(ctx: HubContext, req: IncomingMessage, res: ServerR
   ctx.background.add(running);
 }
 
-function segments(url: URL): string[] {
-  return url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
+function parseTarget(req: IncomingMessage): { url: URL; parts: string[] } {
+  try {
+    const url = new URL(req.url ?? "/", "http://hub.invalid");
+    return { url, parts: url.pathname.split("/").filter(Boolean).map((part) => decodeURIComponent(part)) };
+  } catch {
+    throw new HttpError(404, "not found");
+  }
 }
 
 async function handleV1(ctx: HubContext, req: IncomingMessage, res: ServerResponse, parts: string[]): Promise<void> {
@@ -149,9 +154,10 @@ async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMe
 /** Builds the node:http request handler for every hub endpoint. */
 export function createRequestHandler(ctx: HubContext, admin: AdminActions) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const url = new URL(req.url ?? "/", "http://hub.invalid");
-    const parts = segments(url);
+    let path = req.url;
     try {
+      const { url, parts } = parseTarget(req);
+      path = url.pathname;
       if (url.pathname === "/healthz" && req.method === "GET") {
         ctx.store.getValue("health");
         return sendJson(res, 200, { ok: true });
@@ -174,7 +180,7 @@ export function createRequestHandler(ctx: HubContext, admin: AdminActions) {
         return sendError(res, status, `Telegram: ${error.description}`, error.retryAfter);
       }
       if (error instanceof TelegramNetworkError) return sendError(res, 502, error.message);
-      ctx.log.error("request failed", { method: req.method, path: url.pathname, error });
+      ctx.log.error("request failed", { method: req.method, path, error });
       return sendError(res, 500, "internal error");
     }
   };

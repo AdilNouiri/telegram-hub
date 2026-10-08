@@ -233,7 +233,12 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
   }
 
   async function listen(port: number, host = "0.0.0.0"): Promise<Server> {
-    server = createServer((req, res) => void handler(req, res));
+    server = createServer((req, res) => {
+      handler(req, res).catch((error: unknown) => {
+        log.error("request handler failed", { method: req.method, path: req.url, error });
+        res.destroy();
+      });
+    });
     server.requestTimeout = 60_000;
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);
