@@ -1,168 +1,167 @@
-# Architecture et choix de conception
+# Architecture and design choices
 
-## Vue d'ensemble
+## Overview
 
 ```
-                  ┌──────────────────────────── Telegram Hub (un process Node.js) ───────────────────────────┐
- Telegram ──────▶ │ POST /telegram/<bot>/webhook ─┐                                                           │
-  (webhook)       │                               ├─▶ ingest : dédoublonnage ─▶ routage ─▶ file (SQLite) ─┐   │ ──▶ app A (POST signé)
- Telegram ◀────── │ boucle getUpdates (polling) ──┘          │                                           ├──▶│ ──▶ app B
-  (polling)       │                                          └─▶ prompts (clics, réponses)               │   │
-                  │ /v1 (clé d'app) ─▶ validation ─▶ limiteur de débit ─▶ Bot API                         │   │ ◀── apps (SDK)
-                  │ /admin (clé admin), /healthz, alertes                                                │   │
-                  └──────────────────────────────────────────────────────────────────────────────────────┘
+                  ┌─────────────────────── Telegram Hub (one Node.js process) ────────────────────────┐
+ Telegram ──────▶ │ POST /telegram/<bot>/webhook ─┐                                                   │
+  (webhook)       │                               ├─▶ ingest: dedup ─▶ routing ─▶ queue (SQLite) ─┐   │ ──▶ app A (signed POST)
+ Telegram ◀────── │ getUpdates loop (polling) ────┘         │                                     ├──▶│ ──▶ app B
+  (polling)       │                                         └─▶ prompts (clicks, answers)             │
+                  │ /v1 (app key) ─▶ validation ─▶ rate limiter ─▶ Bot API                            │ ◀── apps (SDK)
+                  │ /admin (admin key), /healthz, alerts                                              │
+                  └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Trois paquets npm workspaces, ESM, TypeScript strict :
+Three npm workspaces packages, ESM, strict TypeScript:
 
-- `packages/sdk` : client et récepteur pour les apps, **aucune dépendance** ; il porte aussi le
-  protocole (types d'événements, signature) que le gateway importe : une seule définition.
-- `packages/gateway` : le service. Dépendances d'exécution : le SDK, rien d'autre. Node 24
-  fournit `node:http`, `node:sqlite` (utilisable sans option sur Node 24 : vérifié en
-  l'exécutant), `node:crypto`, `fetch`.
-- `packages/cli` : `tg-hub`.
+- `packages/sdk`: client and receiver for the apps, **no dependencies**; it also carries the
+  protocol (event types, signature) that the gateway imports: a single definition.
+- `packages/gateway`: the service. Runtime dependencies: the SDK, nothing else. Node 24
+  provides `node:http`, `node:sqlite` (usable without any flag on Node 24: verified by
+  running it), `node:crypto`, `fetch`.
+- `packages/cli`: `tg-hub`.
 
-Seules dépendances de développement : `typescript` et `@types/node`. Les tests utilisent
-`node:test` ; Node exécute directement les sources `.ts` (suppression des types), le build
-`tsc` produit `dist/` pour la production et pour le SDK publié.
+The only development dependencies are `typescript` and `@types/node`. The tests use
+`node:test`; Node runs the `.ts` sources directly (type stripping), and the `tsc` build
+produces `dist/` for production and for the published SDK.
 
-## Décisions
+## Decisions
 
-### Configuration en JSON
+### JSON configuration
 
-Zéro dépendance (pas de parseur YAML), validée à la main avec des messages qui donnent le
-chemin de chaque erreur, et toutes les erreurs d'un coup. Le fichier ne contient aucun secret
-(noms de variables et empreintes), d'où `HUB_CONFIG_JSON` pour les plateformes où il est plus
-simple de tout passer en variable.
+Zero dependencies (no YAML parser), validated by hand with messages that give the
+path of each error, and all the errors at once. The file contains no secret
+(variable names and hashes), hence `HUB_CONFIG_JSON` for platforms where it is simpler
+to pass everything as a variable.
 
-### Un mécanisme de routage
+### One routing mechanism
 
-Une seule table de routes ordonnée par bot, à clés combinables (`command`, `startPayload`,
-`callbackPrefix`, `chat`, `thread`, `update`, plus `access`), au lieu de sous-systèmes séparés
-pour les commandes, les boutons, les deep links ou les événements de membres. Deux règles
-implicites passent avant la table : les prompts du hub et les réponses à un message envoyé par
-une app (le hub enregistre l'app émettrice de chaque message). L'ordre complet est dans
-[configuration.md](configuration.md#ordre-de-priorité) et couvert par les tests du routeur.
+A single ordered route table per bot, with combinable keys (`command`, `startPayload`,
+`callbackPrefix`, `chat`, `thread`, `update`, plus `access`), instead of separate subsystems
+for commands, buttons, deep links or member events. Two implicit rules
+come before the table: hub prompts and replies to a message sent by
+an app (the hub records the sending app of every message). The full order is in
+[configuration.md](configuration.md#order-of-precedence) and is covered by the router tests.
 
-### Un mécanisme de prompt
+### One prompt mechanism
 
-Un prompt est un message dont le hub possède les boutons : `callback_data` vaut
-`h:<id>:<version>:<index>` (au plus 25 octets, sous la limite de 64). Le mode `persistent` couvre
-les flux en plusieurs étapes (choisir un contact, retirer le CC, publier) ; `ask` (un clic) et
-`askText` (ForceReply) sont de simples préréglages. Les clics sur une option terminale ferment
-le prompt par un `UPDATE … WHERE status = 'open'` dans la même transaction que la mise en file
-de l'événement : sur deux clics, un seul passe.
+A prompt is a message whose buttons the hub owns: `callback_data` is
+`h:<id>:<version>:<index>` (at most 25 bytes, under the limit of 64). The `persistent` mode covers
+multi-step flows (pick a contact, remove the CC, publish); `ask` (one click) and
+`askText` (ForceReply) are simple presets. Clicks on a terminal option close
+the prompt with an `UPDATE … WHERE status = 'open'` in the same transaction that enqueues
+the event: of two clicks, only one gets through.
 
-### Une file
+### One queue
 
-Une table `jobs` sert à tout ce qui doit être réessayé : livraisons aux apps (`deliver`) et
-envois Telegram différés (`send` : broadcast, alertes). Une `order_key` (app+bot+chat pour les
-livraisons, bot+chat pour les envois) garantit qu'un job attend tant qu'un job plus ancien de la
-même clé est en attente, y compris pendant ses retries : l'ordre par chat est préservé. Retry :
-backoff exponentiel `retryBaseMs × 2^(n-1)` plafonné à `retryMaxMs`, ±20 % d'aléa, dead letter
-après `maxDeliveryAttempts`. Les `429` de Telegram replanifient l'envoi après `retry_after`
-sans consommer de tentative ; les refus définitifs (4xx) sont marqués `failed` sans retry.
+A `jobs` table serves everything that must be retried: deliveries to apps (`deliver`) and
+deferred Telegram sends (`send`: broadcast, alerts). An `order_key` (app+bot+chat for
+deliveries, bot+chat for sends) guarantees that a job waits as long as an older job with the
+same key is pending, including during its retries: the per-chat order is preserved. Retry:
+exponential backoff `retryBaseMs × 2^(n-1)` capped at `retryMaxMs`, ±20% jitter, dead letter
+after `maxDeliveryAttempts`. Telegram `429` responses reschedule the send after `retry_after`
+without using up an attempt; permanent refusals (4xx) are marked `failed` without a retry.
 
-### Ingestion transactionnelle
+### Transactional ingestion
 
-Pour chaque update : dédoublonnage (`update_id`, puis `callback_query.id`), routage, mise en
-file, dans **une** transaction SQLite. Le webhook ne répond 200 qu'après le commit : si le hub
-tombe avant, Telegram renvoie l'update et le dédoublonnage absorbe un éventuel doublon. Les
-appels Telegram qui suivent (répondre au clic, éditer le message) partent après le commit,
-sans retarder la réponse au webhook. En polling, l'offset n'est avancé qu'après le commit.
-Un update que le hub ne sait pas traiter (erreur interne au routage ou à la mise en file) est
-tout de même marqué comme vu, l'erreur est journalisée et exposée comme dernière erreur du bot
-dans `/admin/metrics`, et le webhook répond 200 : Telegram ne le renvoie pas en boucle et la
-file du bot continue d'avancer. Seule une panne de stockage laisse l'update sans accusé de
-réception.
+For each update: deduplication (`update_id`, then `callback_query.id`), routing, enqueueing,
+in **one** SQLite transaction. The webhook only answers 200 after the commit: if the hub
+goes down before that, Telegram resends the update and the deduplication absorbs any duplicate.
+The Telegram calls that follow (answering the click, editing the message) happen after the commit,
+without delaying the webhook response. In polling mode, the offset is only advanced after the commit.
+An update that the hub cannot process (an internal error in routing or enqueueing) is
+still marked as seen, the error is logged and exposed as the bot's last error
+in `/admin/metrics`, and the webhook answers 200: Telegram does not resend it in a loop and the
+bot's queue keeps moving. Only a storage failure leaves the update unacknowledged.
 
-### Événements signés
+### Signed events
 
-HMAC-SHA256 sur `"<timestamp>.<corps>"` avec un secret par app, en-tête `v1=<hex>` ; le préfixe
-de version permet de changer d'algorithme plus tard. Le récepteur refuse un horodatage hors
-fenêtre (5 min) : une requête capturée ne peut pas être rejouée au-delà. `event.id` (`<bot>:<update_id>`)
-est stable d'une livraison à l'autre et sert de clé d'idempotence.
+HMAC-SHA256 over `"<timestamp>.<body>"` with one secret per app, header `v1=<hex>`; the version
+prefix makes it possible to change the algorithm later. The receiver rejects a timestamp outside
+the window (5 min): a captured request cannot be replayed beyond it. `event.id` (`<bot>:<update_id>`)
+is stable from one delivery to the next and serves as the idempotency key.
 
-### Limiteur de débit
+### Rate limiter
 
-Espacement par clé : 1 s entre deux messages d'un même chat, 3 s dans un groupe (20/min),
-1/30 s par bot. La place dans le chat est réservée d'abord, la place globale seulement au
-moment de partir : un chat très actif ne retarde pas les autres. Un appel synchrone attend au
-plus `maxWaitMs` (10 s), sinon le hub répond 429 avec `retry_after`. Un `429` de Telegram
-pénalise le chat de `retry_after` secondes et l'appel est retenté une fois si l'attente tient
-dans le budget.
+Spacing per key: 1 s between two messages in the same chat, 3 s in a group (20/min),
+1/30 s per bot. The slot in the chat is reserved first, the global slot only at the
+moment of sending: a very active chat does not delay the others. A synchronous call waits at
+most `maxWaitMs` (10 s), otherwise the hub answers 429 with `retry_after`. A Telegram `429`
+penalizes the chat by `retry_after` seconds and the call is retried once if the wait fits
+within the budget.
 
-### Une seule instance
+### A single instance
 
-L'état (dédoublonnage, file, prompts, offsets de polling) est dans **un fichier SQLite** tenu
-par **un process**. C'est voulu :
+The state (deduplication, queue, prompts, polling offsets) is in **one SQLite file** held
+by **one process**. This is deliberate:
 
-- un bot n'a qu'un consommateur d'updates (un webhook ou un `getUpdates`) : multiplier les
-  instances du hub recréerait exactement le problème qu'il résout ;
-- le dédoublonnage, le verrou des actions terminales et l'ordre de la file reposent sur des
-  transactions locales, sans coordination distribuée ;
-- la charge d'un hub personnel (quelques bots, quelques dizaines de messages par seconde au
-  plus à cause des limites Telegram elles-mêmes) tient largement dans un process.
+- a bot has only one consumer of updates (a webhook or a `getUpdates`): running several
+  instances of the hub would recreate exactly the problem it solves;
+- the deduplication, the lock on terminal actions and the queue order rely on
+  local transactions, with no distributed coordination;
+- the load of a personal hub (a few bots, at most a few dozen messages per second because
+  of Telegram's own limits) fits comfortably in one process.
 
-Ce qui se réplique, ce sont les apps : elles ne parlent qu'en HTTP au hub. Disponibilité : un
-redémarrage du hub ne perd rien (Telegram garde les updates non acquittés, la file est
-persistante). Sur Railway, un service avec volume ne peut de toute façon pas avoir de réplicas
+What gets replicated is the apps: they only talk HTTP to the hub. Availability: a
+restart of the hub loses nothing (Telegram keeps unacknowledged updates, the queue is
+persistent). On Railway, a service with a volume cannot have replicas anyway
 (https://docs.railway.com/reference/volumes).
 
-### Sécurité
+### Security
 
-Voir le [README](../README.md#modèle-de-sécurité). Points de conception : comparaisons en temps
-constant (hash puis `timingSafeEqual`, donc sans fuite de longueur) ; une app est authentifiée
-en comparant son hash à **tous** les hashes ; liste blanche de méthodes Bot API avec un
-ensemble de méthodes réservées au hub que la config ne peut pas rouvrir ; le journal masque
-les secrets enregistrés et tout motif de token de bot, ainsi que les champs `text`/`caption`.
+See the [README](../README.md#security-model). Design points: constant-time comparisons
+(hash, then `timingSafeEqual`, so no length leak); an app is authenticated
+by comparing its hash against **all** the hashes; allow-list of Bot API methods with a
+set of methods reserved to the hub that the config cannot reopen; the log masks
+registered secrets and any bot token pattern, as well as the `text`/`caption` fields.
 
-### Observabilité
+### Observability
 
-Logs JSON sur stdout (un objet par ligne). `/admin/metrics` : compteurs (updates reçus,
-doublons, refusés, non routés, événements en file, livraisons, envois, attentes de débit,
-alertes), profondeur de file par état, dernier update et dernière erreur par bot, RSS.
-`alerts` (optionnel) : le hub envoie lui-même dans un chat les dead letters, les erreurs de
-webhook signalées par `getWebhookInfo` (vérifié toutes les 5 min) et les conflits de polling,
-au plus une fois par type toutes les 10 minutes.
+JSON logs on stdout (one object per line). `/admin/metrics`: counters (updates received,
+duplicates, refused, unrouted, events queued, deliveries, sends, rate-limit waits,
+alerts), queue depth by state, last update and last error per bot, RSS.
+`alerts` (optional): the hub itself sends to a chat the dead letters, the webhook
+errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
+at most once per type every 10 minutes.
 
-## Faits Telegram vérifiés
+## Verified Telegram facts
 
-Vérifiés sur les pages officielles le 2026-10-07 (Bot API 10.3, publiée le 24 août 2026).
+Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 August 2026).
 
-| fait | valeur | source |
+| fact | value | source |
 |---|---|---|
-| en-tête du secret de webhook | `X-Telegram-Bot-Api-Secret-Token` | https://core.telegram.org/bots/api#setwebhook |
-| `secret_token` | 1 à 256 caractères, `A-Z`, `a-z`, `0-9`, `_`, `-` | https://core.telegram.org/bots/api#setwebhook |
-| ports de webhook | 443, 80, 88, 8443 | https://core.telegram.org/bots/api#setwebhook, https://core.telegram.org/bots/webhooks |
-| TLS du webhook | TLS 1.2 et plus | https://core.telegram.org/bots/webhooks |
-| webhook et polling exclusifs | `getUpdates` ne fonctionne pas tant qu'un webhook est défini | https://core.telegram.org/bots/api#getupdates |
-| `getUpdates` | `offset` (confirme les updates précédents), `limit` 1-100, `timeout`, `allowed_updates` | https://core.telegram.org/bots/api#getupdates |
-| `chat_member` | reçu seulement s'il est demandé explicitement dans `allowed_updates` | https://core.telegram.org/bots/api#update |
-| `callback_data` | 1 à 64 octets | https://core.telegram.org/bots/api#inlinekeyboardbutton |
-| texte de `sendMessage` | 1 à 4096 caractères après analyse des entités | https://core.telegram.org/bots/api#sendmessage |
-| légende | 0 à 1024 caractères | https://core.telegram.org/bots/api#sendphoto |
-| `answerCallbackQuery` | obligatoire après un clic, sinon le bouton reste en chargement ; texte 0-200 caractères | https://core.telegram.org/bots/api#answercallbackquery |
-| `BotCommand` | `command` 1-32 caractères (minuscules, chiffres, `_`), `description` 1-256 ; 100 commandes max | https://core.telegram.org/bots/api#botcommand, https://core.telegram.org/bots/api#setmycommands |
-| deep link | payload jusqu'à 64 caractères `A-Z a-z 0-9 _ -` | https://core.telegram.org/bots/features#deep-linking |
-| ForceReply | `force_reply`, `input_field_placeholder` 1-64 caractères, `selective` | https://core.telegram.org/bots/api#forcereply |
-| fichiers par URL | 5 Mo pour une photo, 20 Mo pour le reste ; upload multipart 10 Mo / 50 Mo | https://core.telegram.org/bots/api#sending-files |
-| téléchargement | `getFile` jusqu'à 20 Mo ; lien `https://api.telegram.org/file/bot<token>/<file_path>` valable au moins 1 h | https://core.telegram.org/bots/api#getfile |
-| `sendMediaGroup` | 2 à 10 éléments | https://core.telegram.org/bots/api#sendmediagroup |
-| erreurs | `ok`, `description`, `error_code`, `parameters.retry_after` (flood) | https://core.telegram.org/bots/api#making-requests, https://core.telegram.org/bots/api#responseparameters |
-| noms de méthodes | insensibles à la casse | https://core.telegram.org/bots/api#making-requests |
-| limites de débit | ~1 message/s par chat (rafales courtes tolérées), 20 messages/min par groupe, ~30 messages/s en diffusion (davantage avec les diffusions payantes) | https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this |
-| échappement | MarkdownV2 : `_*[]()~\`>#+-=\|{}.!` ; HTML : `<`, `>`, `&`, entités nommées `&lt; &gt; &amp; &quot;` | https://core.telegram.org/bots/api#formatting-options |
-| statuts de membre | `creator`, `administrator`, `member`, `restricted`, `left`, `kicked` | https://core.telegram.org/bots/api#chatmember |
+| webhook secret header | `X-Telegram-Bot-Api-Secret-Token` | https://core.telegram.org/bots/api#setwebhook |
+| `secret_token` | 1 to 256 characters, `A-Z`, `a-z`, `0-9`, `_`, `-` | https://core.telegram.org/bots/api#setwebhook |
+| webhook ports | 443, 80, 88, 8443 | https://core.telegram.org/bots/api#setwebhook, https://core.telegram.org/bots/webhooks |
+| webhook TLS | TLS 1.2 and later | https://core.telegram.org/bots/webhooks |
+| webhook and polling are exclusive | `getUpdates` does not work while a webhook is set | https://core.telegram.org/bots/api#getupdates |
+| `getUpdates` | `offset` (confirms the previous updates), `limit` 1-100, `timeout`, `allowed_updates` | https://core.telegram.org/bots/api#getupdates |
+| `chat_member` | received only if explicitly requested in `allowed_updates` | https://core.telegram.org/bots/api#update |
+| `callback_data` | 1 to 64 bytes | https://core.telegram.org/bots/api#inlinekeyboardbutton |
+| `sendMessage` text | 1 to 4096 characters after entity parsing | https://core.telegram.org/bots/api#sendmessage |
+| caption | 0 to 1024 characters | https://core.telegram.org/bots/api#sendphoto |
+| `answerCallbackQuery` | required after a click, otherwise the button stays in the loading state; text 0-200 characters | https://core.telegram.org/bots/api#answercallbackquery |
+| `BotCommand` | `command` 1-32 characters (lowercase, digits, `_`), `description` 1-256; 100 commands max | https://core.telegram.org/bots/api#botcommand, https://core.telegram.org/bots/api#setmycommands |
+| deep link | payload up to 64 characters `A-Z a-z 0-9 _ -` | https://core.telegram.org/bots/features#deep-linking |
+| ForceReply | `force_reply`, `input_field_placeholder` 1-64 characters, `selective` | https://core.telegram.org/bots/api#forcereply |
+| files by URL | 5 MB for a photo, 20 MB for the rest; multipart upload 10 MB / 50 MB | https://core.telegram.org/bots/api#sending-files |
+| download | `getFile` up to 20 MB; link `https://api.telegram.org/file/bot<token>/<file_path>` valid for at least 1 hour | https://core.telegram.org/bots/api#getfile |
+| `sendMediaGroup` | 2 to 10 items | https://core.telegram.org/bots/api#sendmediagroup |
+| errors | `ok`, `description`, `error_code`, `parameters.retry_after` (flood) | https://core.telegram.org/bots/api#making-requests, https://core.telegram.org/bots/api#responseparameters |
+| method names | case-insensitive | https://core.telegram.org/bots/api#making-requests |
+| rate limits | ~1 message/s per chat (short bursts tolerated), 20 messages/min per group, ~30 messages/s when broadcasting (more with paid broadcasts) | https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this |
+| escaping | MarkdownV2: `_*[]()~\`>#+-=\|{}.!`; HTML: `<`, `>`, `&`, named entities `&lt; &gt; &amp; &quot;` | https://core.telegram.org/bots/api#formatting-options |
+| member statuses | `creator`, `administrator`, `member`, `restricted`, `left`, `kicked` | https://core.telegram.org/bots/api#chatmember |
 
-### Non vérifié
+### Unverified
 
-- **Retrait du clavier par `reply_markup: { "inline_keyboard": [] }`** dans `editMessageText` /
-  `editMessageReplyMarkup` : pratique courante, mais la documentation dit seulement que le
-  paramètre est optionnel. Si Telegram changeait de comportement, les boutons resteraient
-  affichés (sans conséquence sur la sécurité : le prompt est fermé côté hub).
-- **Unité de la limite de 4096 « caractères »** : le découpage compte en unités UTF-16 (la
-  longueur JavaScript), ce qui ne dépasse jamais 4096 points de code ; la documentation ne
-  précise pas l'unité.
-- **Limite par groupe** : appliquée comme un espacement de 3 s, ce qui peut laisser passer 21
-  messages sur une fenêtre glissante d'exactement 60 s.
+- **Removing the keyboard with `reply_markup: { "inline_keyboard": [] }`** in `editMessageText` /
+  `editMessageReplyMarkup`: common practice, but the documentation only says that the
+  parameter is optional. If Telegram changed its behavior, the buttons would stay
+  displayed (with no security consequence: the prompt is closed on the hub side).
+- **Unit of the 4096 "characters" limit**: the splitting counts UTF-16 units (the JavaScript
+  length), which never exceeds 4096 code points; the documentation does not
+  specify the unit.
+- **Per-group limit**: applied as a 3 s spacing, which can let 21
+  messages through in a sliding window of exactly 60 s.

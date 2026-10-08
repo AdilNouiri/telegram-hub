@@ -26,9 +26,9 @@ async function onEvent(event: HubEvent): Promise<void> {
     const target = event.args || "production";
     await hub.ask({
       chatId,
-      text: `Déployer <b>${escapeHtml(target)}</b> ?`,
+      text: `Deploy <b>${escapeHtml(target)}</b>?`,
       parseMode: "HTML",
-      options: ["Oui", "Non"],
+      options: ["Yes", "No"],
       metadata: { target },
     });
   }
@@ -36,11 +36,11 @@ async function onEvent(event: HubEvent): Promise<void> {
   if (event.type === "command" && event.command === "review") {
     await hub.prompt({
       chatId,
-      text: "Lot 42 : 120 articles, 3 % indisponibles.",
+      text: "Batch 42: 120 items, 3% unavailable.",
       mode: "persistent",
       options: [
-        [{ label: "Choisir un contact", value: "pick" }, { label: "Retirer le CC", value: "reset" }],
-        [{ label: "Publier", value: "post", terminal: true, role: "admin" }, { label: "Rejeter", value: "reject", terminal: true }],
+        [{ label: "Pick a contact", value: "pick" }, { label: "Remove CC", value: "reset" }],
+        [{ label: "Publish", value: "post", terminal: true, role: "admin" }, { label: "Reject", value: "reject", terminal: true }],
       ],
       metadata: { job: 42 },
     });
@@ -48,9 +48,9 @@ async function onEvent(event: HubEvent): Promise<void> {
 
   if (event.type === "answer" && event.kind === "button") {
     const outcome = await runOnce(handled, event.id, async () => {
-      if (event.option?.value === "pick") await hub.updatePrompt(event.promptId, { text: "Lot 42 : 120 articles, 3 % indisponibles.\nCC : @contact" });
-      if (event.option?.value === "reset") await hub.updatePrompt(event.promptId, { text: "Lot 42 : 120 articles, 3 % indisponibles." });
-      if (event.option?.value === "Oui") await hub.send({ chatId, text: "Déploiement lancé." });
+      if (event.option?.value === "pick") await hub.updatePrompt(event.promptId, { text: "Batch 42: 120 items, 3% unavailable.\nCC: @contact" });
+      if (event.option?.value === "reset") await hub.updatePrompt(event.promptId, { text: "Batch 42: 120 items, 3% unavailable." });
+      if (event.option?.value === "Yes") await hub.send({ chatId, text: "Deployment started." });
     });
     if (!outcome.ran) console.log(`duplicate event ${event.id} ignored`);
   }

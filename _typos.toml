@@ -1,4 +1,0 @@
-# The documentation is written in French; typos only knows English, so it would flag
-# ordinary French words. Code, comments and identifiers (English) are still checked.
-[files]
-extend-exclude = ["README.md", "docs/"]

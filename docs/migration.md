@@ -1,63 +1,63 @@
-# Migrer un bot existant
+# Migrating an existing bot
 
-Principe commun : **le token part dans le hub** et ne reste nulle part ailleurs ; le code
-Telegram de l'app (bibliothèque de bot, boucle de polling, route de webhook) est remplacé par
-le SDK ; l'app reçoit des événements signés au lieu d'updates bruts.
+Common principle: **the token moves into the hub** and stays nowhere else; the app's
+Telegram code (bot library, polling loop, webhook route) is replaced by
+the SDK; the app receives signed events instead of raw updates.
 
-Étapes communes :
+Common steps:
 
-1. Déclarer le bot dans la config du hub (`tokenEnv`), avec `access.chats` = la liste blanche
-   que l'app appliquait elle-même.
-2. Déclarer l'app : `tg-hub new-key`, `keySha256`, `bots`, et si elle reçoit quelque chose,
+1. Declare the bot in the hub config (`tokenEnv`), with `access.chats` = the allow-list
+   that the app used to apply itself.
+2. Declare the app: `tg-hub new-key`, `keySha256`, `bots`, and if it receives anything,
    `deliveryUrl` + `signingSecretEnv`.
-3. Démarrer le hub : il prend le contrôle du bot (`setWebhook` ou `deleteWebhook` + polling).
-   **Arrêter l'ancien consommateur avant** (ou en même temps), sinon les deux se disputent les
-   updates : `409 Conflict` côté polling, ou webhook remplacé.
-4. Retirer le token de l'environnement de l'app, puis le révoquer/remplacer dans @BotFather
-   s'il a circulé (voir [rotations](deploiement.md#rotations)).
+3. Start the hub: it takes control of the bot (`setWebhook` or `deleteWebhook` + polling).
+   **Stop the old consumer first** (or at the same time), otherwise the two compete for the
+   updates: `409 Conflict` on the polling side, or the webhook gets replaced.
+4. Remove the token from the app's environment, then revoke/replace it in @BotFather
+   if it has been shared (see [rotations](deployment.md#rotations)).
 
-## 1. Notifieur en envoi seul
+## 1. Send-only notifier
 
-Situation typique : un composant envoie des notifications avec le token d'un autre bot, copié
-dans sa propre configuration.
+Typical situation: a component sends notifications with another bot's token, copied
+into its own configuration.
 
-Config du hub :
+Hub config:
 
 ```json
 "apps": { "notifier": { "keySha256": "<hash>", "bots": ["ops"] } }
 ```
 
-Code (avant : `fetch("https://api.telegram.org/bot" + TOKEN + "/sendMessage", …)` ou une
-bibliothèque de bot) :
+Code (before: `fetch("https://api.telegram.org/bot" + TOKEN + "/sendMessage", …)` or a
+bot library):
 
 ```ts
 const hub = createTelegramHub({ url: process.env.HUB_URL!, appKey: process.env.HUB_APP_KEY!, bot: "ops" });
-await hub.send({ chatId: Number(process.env.OPS_CHAT_ID), text: "Import terminé : 1 204 lignes", silent: true });
+await hub.send({ chatId: Number(process.env.OPS_CHAT_ID), text: "Import finished: 1,204 rows", silent: true });
 ```
 
-Gains : le token n'est plus copié, les limites de débit sont partagées correctement entre tous
-les émetteurs du bot, un texte vide est refusé (400) au lieu de partir. Pour une liste de
-destinataires, `hub.broadcast` passe par la file avec un résultat par chat.
+Gains: the token is no longer copied, rate limits are correctly shared between all
+the bot's senders, and an empty text is refused (400) instead of being sent. For a list of
+recipients, `hub.broadcast` goes through the queue with a result per chat.
 
-## 2. Bot de commandes en long polling (réplicas en conflit)
+## 2. Command bot in long polling (replicas in conflict)
 
-Situation typique : un service web lance sa propre boucle `getUpdates` au démarrage
-(`onModuleInit` ou équivalent) et répond à une dizaine de commandes (`/status`, `/stats`,
-`/revenue`…). Dès que le service passe à deux réplicas, les deux boucles se marchent dessus
-(`409 Conflict: terminated by other getUpdates request`) et les commandes se perdent.
+Typical situation: a web service starts its own `getUpdates` loop at startup
+(`onModuleInit` or equivalent) and answers about ten commands (`/status`, `/stats`,
+`/revenue`…). As soon as the service goes to two replicas, the two loops step on each other
+(`409 Conflict: terminated by other getUpdates request`) and commands are lost.
 
-Config du hub : une route par commande, avec description pour le menu du bot :
+Hub config: one route per command, with a description for the bot's menu:
 
 ```json
 "routes": [
-  { "command": "status", "description": "État des services", "app": "ops-api" },
-  { "command": "stats", "description": "Statistiques du jour", "app": "ops-api" },
-  { "command": "revenue", "description": "Chiffre d'affaires", "app": "ops-api", "access": { "roles": ["admin"] } }
+  { "command": "status", "description": "Service status", "app": "ops-api" },
+  { "command": "stats", "description": "Today's statistics", "app": "ops-api" },
+  { "command": "revenue", "description": "Revenue", "app": "ops-api", "access": { "roles": ["admin"] } }
 ]
 ```
 
-Dans l'app : supprimer la boucle de polling et la bibliothèque de bot ; exposer une route
-`POST /telegram/events` (voir l'exemple NestJS dans [api.md](api.md#nestjs-sans-dépendance-nest-dans-le-sdk)) :
+In the app: remove the polling loop and the bot library; expose a
+`POST /telegram/events` route (see the NestJS example in [api.md](api.md#nestjs-no-nest-dependency-in-the-sdk)):
 
 ```ts
 const handlers: Record<string, (event: CommandEvent) => Promise<string>> = {
@@ -73,73 +73,73 @@ async function onEvent(event: HubEvent) {
 }
 ```
 
-Le service peut alors avoir N réplicas : le hub est le seul consommateur de `getUpdates` (ou
-du webhook) et livre chaque commande à **une** requête HTTP, que l'équilibreur de charge envoie
-à n'importe quel réplica. `setMyCommands` est fait par le hub à partir des `description`.
+The service can then have N replicas: the hub is the only consumer of `getUpdates` (or of
+the webhook) and delivers each command to **one** HTTP request, which the load balancer sends
+to any replica. `setMyCommands` is done by the hub from the `description` values.
 
-## 3. Bot human-in-the-loop par webhook, avec boutons
+## 3. Human-in-the-loop bot by webhook, with buttons
 
-Situation typique : un service expose une route de webhook publique protégée seulement par une
-liste blanche de `chat_id`, utilise le long polling en développement, et demande des
-validations par boutons inline (approuver / refuser une action d'un agent).
+Typical situation: a service exposes a public webhook route protected only by an
+allow-list of `chat_id`s, uses long polling in development, and asks for
+approvals through inline buttons (approve / reject an agent's action).
 
-Ce qui change :
+What changes:
 
-- la route de webhook publique disparaît de l'app : seul le hub reçoit les webhooks, avec
-  vérification du `secret_token` ; la liste blanche devient `access.chats` du bot ;
-- le développement local n'a plus de mode particulier : le hub local tourne en polling
-  (`HUB_TRANSPORT=polling`) et livre à l'app locale (`deliveryUrl: http://localhost:3000/…`) ;
-- les boutons deviennent un **prompt** : plus de `callback_data` à encoder ni de
-  `answerCallbackQuery` à appeler.
+- the public webhook route disappears from the app: only the hub receives webhooks, with
+  `secret_token` verification; the allow-list becomes the bot's `access.chats`;
+- local development no longer has a special mode: the local hub runs in polling
+  (`HUB_TRANSPORT=polling`) and delivers to the local app (`deliveryUrl: http://localhost:3000/…`);
+- the buttons become a **prompt**: no more `callback_data` to encode or
+  `answerCallbackQuery` to call.
 
 ```ts
-// avant : sendMessage avec inline_keyboard [{ text: "Approuver", callback_data: "approve:" + runId }], puis
-// un gestionnaire callback_query qui parse callback_data, vérifie le chat, répond au clic, édite le message
+// before: sendMessage with inline_keyboard [{ text: "Approve", callback_data: "approve:" + runId }], then
+// a callback_query handler that parses callback_data, checks the chat, answers the click, edits the message
 const { promptId } = await hub.ask({
   chatId: OPERATOR_CHAT_ID,
-  text: `L'agent veut exécuter : ${escapeHtml(action.summary)}`,
+  text: `The agent wants to run: ${escapeHtml(action.summary)}`,
   parseMode: "HTML",
-  options: [{ label: "Approuver", value: "approve" }, { label: "Refuser", value: "reject" }],
+  options: [{ label: "Approve", value: "approve" }, { label: "Reject", value: "reject" }],
   metadata: { runId },
   ttlSeconds: 3600,
 });
 
-// réception
+// receiving
 if (event.type === "answer") {
   const { runId } = event.metadata as { runId: string };
-  await approvals.resolve(runId, event.option!.value, event.from!.id); // idempotent sur event.id
+  await approvals.resolve(runId, event.option!.value, event.from!.id); // idempotent on event.id
 }
 ```
 
-Le hub répond au clic, ajoute le choix au message, retire les boutons, refuse un second clic
-et un clic après expiration. Si l'app préfère garder ses propres boutons, déclarer un
-`callbackPrefix` (`"agent"`) et envoyer `callback_data: "agent:approve:<runId>"` : les clics
-arrivent en événements `callback`, à acquitter avec `hub.answer(...)`.
+The hub answers the click, appends the choice to the message, removes the buttons, refuses a second click
+and a click after expiry. If the app prefers to keep its own buttons, declare a
+`callbackPrefix` (`"agent"`) and send `callback_data: "agent:approve:<runId>"`: the clicks
+arrive as `callback` events, to be acknowledged with `hub.answer(...)`.
 
-## 4. Bot de revue avec boutons en plusieurs étapes et validation facturable
+## 4. Review bot with multi-step buttons and billable approval
 
-Situation : un bot de revue pour la chaîne de scraping d'un client tourne en service systemd
-(`Restart=always`) sur un VPS, en long polling. Un worker écrit une notification en base puis
-demande au bot de l'envoyer : un message riche (quantités, taux d'indisponibilité, deux liens
-de téléchargement) avec des boutons :
+Situation: a review bot for a client's scraping pipeline runs as a systemd service
+(`Restart=always`) on a VPS, in long polling. A worker writes a notification to the database and then
+asks the bot to send it: a rich message (quantities, unavailability rate, two download
+links) with buttons:
 
-- **Publier** : publie le message dans un canal externe et passe le job à `approved`. **Ce
-  clic déclenche la facturation du client.**
-- **Choisir un contact** : ajoute une mention « CC : @quelqu'un » avant publication.
-- **Retirer le CC** : enlève la mention.
-- **Rejeter** : job `rejected`, rien n'est envoyé au client.
+- **Publish**: publishes the message to an external channel and moves the job to `approved`. **This
+  click triggers billing of the client.**
+- **Pick a contact**: adds a "CC: @someone" mention before publishing.
+- **Remove CC**: removes the mention.
+- **Reject**: job `rejected`, nothing is sent to the client.
 
-Bug déjà rencontré : un script de livraison a notifié le bot sans avoir écrit le message en
-base ; « Choisir un contact » a relu un champ vide et produit des messages réduits à « CC : @ ».
+A bug already encountered: a delivery script notified the bot without having written the message to
+the database; "Pick a contact" re-read an empty field and produced messages reduced to "CC: @".
 
-### Avec le hub
+### With the hub
 
-Un **prompt persistant**, dont l'app garde l'état métier :
+A **persistent prompt**, whose business state the app keeps:
 
 ```ts
 async function publishForReview(job: Job) {
-  const text = renderReview(job);           // quantités, taux, liens
-  if (!text.trim()) throw new Error(`job ${job.id}: nothing to review`); // le hub refuserait aussi (400)
+  const text = renderReview(job);           // quantities, rates, links
+  if (!text.trim()) throw new Error(`job ${job.id}: nothing to review`); // the hub would refuse too (400)
   const prompt = await hub.prompt({
     chatId: REVIEW_CHAT_ID,
     text,
@@ -154,8 +154,8 @@ async function publishForReview(job: Job) {
 
 function reviewButtons(job: Job) {
   return [
-    [{ label: "Choisir un contact", value: "pick" }, ...(job.cc ? [{ label: "Retirer le CC", value: "reset" }] : [])],
-    [{ label: "Publier", value: "post", terminal: true, role: "admin" }, { label: "Rejeter", value: "reject", terminal: true }],
+    [{ label: "Pick a contact", value: "pick" }, ...(job.cc ? [{ label: "Remove CC", value: "reset" }] : [])],
+    [{ label: "Publish", value: "post", terminal: true, role: "admin" }, { label: "Reject", value: "reject", terminal: true }],
     [{ label: "Export CSV", url: job.csvUrl }, { label: "Export JSON", url: job.jsonUrl }],
   ];
 }
@@ -163,12 +163,12 @@ function reviewButtons(job: Job) {
 async function onEvent(event: HubEvent) {
   if (event.type !== "answer") return;
   const { jobId } = event.metadata as { jobId: string };
-  const job = await db.jobs.get(jobId);                  // l'état vient de la base, jamais du message
+  const job = await db.jobs.get(jobId);                  // the state comes from the database, never from the message
   if (event.kind === "text") {
-    // réponse à « Contact à mettre en copie ? »
+    // reply to "Contact to put in copy?"
     const cc = event.text?.trim() ?? "";
     if (!/^@\w{3,}$/.test(cc)) {
-      await hub.send({ chatId: event.chat!.id, text: "Contact invalide, rien n'a été changé." });
+      await hub.send({ chatId: event.chat!.id, text: "Invalid contact, nothing was changed." });
       return;
     }
     await db.jobs.update(jobId, { cc });
@@ -177,8 +177,8 @@ async function onEvent(event: HubEvent) {
   }
   switch (event.option?.value) {
     case "pick": {
-      // choix du contact : un second prompt (liste de contacts) ou un askText
-      await hub.askText({ chatId: event.chat!.id, text: "Contact à mettre en copie ?", placeholder: "@nom", metadata: { jobId, step: "cc" } });
+      // choosing the contact: a second prompt (list of contacts) or an askText
+      await hub.askText({ chatId: event.chat!.id, text: "Contact to put in copy?", placeholder: "@name", metadata: { jobId, step: "cc" } });
       break;
     }
     case "reset":
@@ -186,9 +186,9 @@ async function onEvent(event: HubEvent) {
       await hub.updatePrompt(job.promptId, { text: renderReview({ ...job, cc: null }), options: reviewButtons({ ...job, cc: null }) });
       break;
     case "post":
-      // facturation : une seule fois, même si l'événement est livré deux fois
+      // billing: only once, even if the event is delivered twice
       await db.transaction(async (tx) => {
-        await tx.processedEvents.insert({ id: event.id });  // clé unique : un doublon échoue ici
+        await tx.processedEvents.insert({ id: event.id });  // unique key: a duplicate fails here
         await tx.jobs.update(jobId, { status: "approved" });
         await tx.billing.record(jobId);
       });
@@ -201,41 +201,41 @@ async function onEvent(event: HubEvent) {
 }
 ```
 
-Ce que le hub garantit pour ce cas :
+What the hub guarantees for this case:
 
-- **Publier/Rejeter sont terminaux** : le premier clic ferme le prompt dans la même
-  transaction que la mise en file de l'événement. Un double clic, deux opérateurs simultanés ou
-  un update renvoyé par Telegram ne produisent **qu'un** événement `answer`.
-- **`event.id` est stable** : si la livraison est répétée (réponse HTTP perdue), l'app
-  reconnaît le doublon par sa contrainte d'unicité ; la facturation ne passe qu'une fois.
-- **Boutons à jour** : après `updatePrompt`, un clic sur l'ancien clavier est refusé, l'app
-  ne reçoit pas une action qui ne correspond plus au message affiché.
-- **Rôle** : seul un `admin` du bot peut publier.
-- **Messages vides refusés** : le hub répond 400 à un texte vide ou composé d'espaces. Il ne
-  peut pas, en revanche, deviner qu'un texte comme « CC : @ » est incomplet : la correction de
-  fond reste dans l'app (relire l'état depuis la base, valider avant d'envoyer, refuser une
-  notification dont le message n'a pas été écrit).
+- **Publish/Reject are terminal**: the first click closes the prompt in the same
+  transaction that enqueues the event. A double click, two operators at the same time, or
+  an update resent by Telegram produce **only one** `answer` event.
+- **`event.id` is stable**: if the delivery is repeated (lost HTTP response), the app
+  recognizes the duplicate through its uniqueness constraint; billing happens only once.
+- **Up-to-date buttons**: after `updatePrompt`, a click on the old keyboard is refused, so the app
+  does not receive an action that no longer matches the message being displayed.
+- **Role**: only an `admin` of the bot can publish.
+- **Empty messages refused**: the hub answers 400 to an empty text or one made of spaces. It cannot,
+  however, guess that a text such as "CC: @" is incomplete: the real fix
+  stays in the app (re-read the state from the database, validate before sending, refuse a
+  notification whose message has not been written).
 
-Le worker n'a plus besoin de « demander au bot » : il appelle directement `publishForReview`
-(ou le hub par HTTP) une fois la notification écrite en base, dans cet ordre.
+The worker no longer needs to "ask the bot": it calls `publishForReview` directly
+(or the hub over HTTP) once the notification is written to the database, in that order.
 
-### Faire tourner le hub sur le même VPS
+### Running the hub on the same VPS
 
-Le hub remplace le service du bot. Deux options, décrites dans [deploiement.md](deploiement.md) :
+The hub replaces the bot's service. Two options, described in [deployment.md](deployment.md):
 
-- **systemd** (comme aujourd'hui) : unité `telegram-hub.service` avec `Restart=always`,
-  écoute sur `127.0.0.1:8080`, et l'app de revue livrée sur `http://127.0.0.1:<port>/events` ;
-  sans domaine public, garder le long polling (pas de `publicUrl`) ;
-- **Docker** : même configuration, volume pour `/data`.
+- **systemd** (as today): a `telegram-hub.service` unit with `Restart=always`,
+  listening on `127.0.0.1:8080`, and the review app delivered on `http://127.0.0.1:<port>/events`;
+  without a public domain, keep long polling (no `publicUrl`);
+- **Docker**: same configuration, volume for `/data`.
 
-Ordre de bascule : arrêter l'ancien service du bot, démarrer le hub (il supprime un éventuel
-webhook et prend le polling), démarrer l'app de revue avec la clé d'app, vérifier avec
-`tg-hub metrics` puis `tg-hub queue`.
+Switch-over order: stop the old bot service, start the hub (it deletes any existing
+webhook and takes over polling), start the review app with the app key, check with
+`tg-hub metrics` then `tg-hub queue`.
 
-## Vérifications après migration
+## Checks after migration
 
-- `tg-hub bots` : le webhook pointe vers le hub (`url`), pas d'erreur récente
-  (`lastErrorMessage`), `pendingUpdateCount` proche de 0.
-- `tg-hub metrics` : `updatesReceived` augmente, `updatesUnrouted` reste à 0 (sinon une route
-  manque), pas de dead letters.
-- `grep` du token dans le dépôt et l'environnement de l'app : plus aucune occurrence.
+- `tg-hub bots`: the webhook points to the hub (`url`), no recent error
+  (`lastErrorMessage`), `pendingUpdateCount` close to 0.
+- `tg-hub metrics`: `updatesReceived` increases, `updatesUnrouted` stays at 0 (otherwise a route
+  is missing), no dead letters.
+- `grep` for the token in the app's repository and environment: no occurrence left.

@@ -10,11 +10,11 @@ import type { PromptRow, StoredOption } from "./store.ts";
 
 /** Texts shown to Telegram users by the hub itself. */
 export const UI_TEXT = {
-  unavailable: "Cette action n'est plus disponible.",
-  expired: "Cette question a expiré.",
-  alreadyHandled: "Déjà traité.",
-  changed: "Ce message a changé, réessayez.",
-  notAllowed: "Action non autorisée.",
+  unavailable: "This action is no longer available.",
+  expired: "This question has expired.",
+  alreadyHandled: "Already handled.",
+  changed: "This message has changed, please try again.",
+  notAllowed: "Action not allowed.",
 };
 
 // Effects run after the database transaction commits (Telegram calls must not hold it open).
