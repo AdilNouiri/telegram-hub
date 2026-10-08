@@ -246,7 +246,13 @@ export function handlePromptPress(
   const option = (JSON.parse(row.options) as StoredOption[][]).flat()[press.index];
   if (!option || option.url) return [answerCallback(ctx, botName, callback.id, UI_TEXT.unavailable)];
   const bot = ctx.bots.get(botName)!.config;
-  const userId = callback.from.id;
+  const sender = classified.from;
+  if (!sender) {
+    ctx.log.debug("prompt press refused: no sender", { bot: botName, prompt: row.id });
+    ctx.metrics.updatesUnauthorized++;
+    return [answerCallback(ctx, botName, callback.id, UI_TEXT.notAllowed)];
+  }
+  const userId = sender.id;
   if ((row.role && !hasRole(bot, row.role, userId)) || (option.role && !hasRole(bot, option.role, userId))) {
     ctx.log.debug("prompt press refused: missing role", { bot: botName, prompt: row.id, user: userId });
     ctx.metrics.updatesUnauthorized++;
@@ -270,7 +276,7 @@ export function handlePromptPress(
       try {
         if (original?.text !== undefined) {
           // Re-send the rendered text with its entities rather than re-parsing markup, so no escaping is needed.
-          const who = callback.from.first_name ? ` (${callback.from.first_name})` : "";
+          const who = sender.first_name ? ` (${sender.first_name})` : "";
           await callTelegram(ctx, botName, "editMessageText", {
             ...target,
             text: `${original.text}\n\n→ ${option.label}${who}`,

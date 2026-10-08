@@ -70,6 +70,11 @@ file, dans **une** transaction SQLite. Le webhook ne répond 200 qu'après le co
 tombe avant, Telegram renvoie l'update et le dédoublonnage absorbe un éventuel doublon. Les
 appels Telegram qui suivent (répondre au clic, éditer le message) partent après le commit,
 sans retarder la réponse au webhook. En polling, l'offset n'est avancé qu'après le commit.
+Un update que le hub ne sait pas traiter (erreur interne au routage ou à la mise en file) est
+tout de même marqué comme vu, l'erreur est journalisée et exposée comme dernière erreur du bot
+dans `/admin/metrics`, et le webhook répond 200 : Telegram ne le renvoie pas en boucle et la
+file du bot continue d'avancer. Seule une panne de stockage laisse l'update sans accusé de
+réception.
 
 ### Événements signés
 

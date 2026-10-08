@@ -27,42 +27,56 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
   const now = ctx.now();
   ctx.metrics.updatesReceived++;
   bot.lastUpdateAt = now;
-  const effects = ctx.store.transaction((): Effect[] => {
-    if (!ctx.store.markSeen(botName, `u:${update.update_id}`, now)) {
-      ctx.metrics.updatesDuplicate++;
-      return [];
-    }
-    const callback = update.callback_query;
-    // A callback query id is unique per button press; seeing it twice means a redelivery.
-    if (callback && !ctx.store.markSeen(botName, `cb:${callback.id}`, now)) {
-      ctx.metrics.updatesDuplicate++;
-      return [];
-    }
-    const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
-    switch (decision.action) {
-      case "drop": {
-        const fields = { bot: botName, update: update.update_id, chat: decision.classified?.chat?.id, user: decision.classified?.from?.id, reason: decision.reason };
-        if (decision.reason === "unauthorized") ctx.metrics.updatesUnauthorized++;
-        else ctx.metrics.updatesUnrouted++;
-        ctx.log.debug("update dropped", fields);
-        // Answer the callback anyway, otherwise the user's button keeps spinning.
-        return callback ? [answerCallback(ctx, botName, callback.id, decision.reason === "unauthorized" ? UI_TEXT.notAllowed : undefined)] : [];
-      }
-      case "prompt-press":
-        return handlePromptPress(ctx, botName, update, decision.classified, decision);
-      case "prompt-reply":
-        handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
+  const callback = update.callback_query;
+  let effects: Effect[];
+  try {
+    effects = ctx.store.transaction((): Effect[] => {
+      if (!ctx.store.markSeen(botName, `u:${update.update_id}`, now)) {
+        ctx.metrics.updatesDuplicate++;
         return [];
-      case "deliver": {
-        const event = buildEvent(botName, update, decision.classified, now, decision.replyToMessageId);
-        for (const app of decision.apps) {
-          ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
-          ctx.metrics.eventsQueued++;
+      }
+      // A callback query id is unique per button press; seeing it twice means a redelivery.
+      if (callback && !ctx.store.markSeen(botName, `cb:${callback.id}`, now)) {
+        ctx.metrics.updatesDuplicate++;
+        return [];
+      }
+      const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
+      switch (decision.action) {
+        case "drop": {
+          const fields = { bot: botName, update: update.update_id, chat: decision.classified?.chat?.id, user: decision.classified?.from?.id, reason: decision.reason };
+          if (decision.reason === "unauthorized") ctx.metrics.updatesUnauthorized++;
+          else ctx.metrics.updatesUnrouted++;
+          ctx.log.debug("update dropped", fields);
+          // Answer the callback anyway, otherwise the user's button keeps spinning.
+          return callback ? [answerCallback(ctx, botName, callback.id, decision.reason === "unauthorized" ? UI_TEXT.notAllowed : undefined)] : [];
         }
-        return [];
+        case "prompt-press":
+          return handlePromptPress(ctx, botName, update, decision.classified, decision);
+        case "prompt-reply":
+          handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
+          return [];
+        case "deliver": {
+          const event = buildEvent(botName, update, decision.classified, now, decision.replyToMessageId);
+          for (const app of decision.apps) {
+            ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
+            ctx.metrics.eventsQueued++;
+          }
+          return [];
+        }
       }
-    }
-  });
+    });
+  } catch (error) {
+    // The rollback also removed the seen markers. Put them back so Telegram's redelivery is dropped
+    // as a duplicate: the same input fails the same way, and an unacknowledged update holds back every
+    // later one for this bot. A storage failure throws again here and stays unacknowledged, so it is retried.
+    ctx.store.transaction(() => {
+      ctx.store.markSeen(botName, `u:${update.update_id}`, now);
+      if (callback) ctx.store.markSeen(botName, `cb:${callback.id}`, now);
+    });
+    bot.lastError = { at: now, message: `update ${update.update_id}: ${(error as Error).message}` };
+    ctx.log.error("update dropped after a processing error", { bot: botName, update: update.update_id, error });
+    effects = callback ? [answerCallback(ctx, botName, callback.id, UI_TEXT.unavailable)] : [];
+  }
   ctx.kickQueue();
   return effects;
 }
