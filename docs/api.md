@@ -1,59 +1,59 @@
-# SDK et API HTTP
+# SDK and HTTP API
 
-Le SDK (`@telegram-hub/sdk`) est une fine couche au-dessus de l'API HTTP ; une app écrite dans
-un autre langage peut appeler l'API directement (dernière partie de ce document).
+The SDK (`@telegram-hub/sdk`) is a thin layer on top of the HTTP API; an app written in
+another language can call the API directly (last part of this document).
 
-## Le client
+## The client
 
 ```ts
 import { createTelegramHub } from "@telegram-hub/sdk";
 
 const hub = createTelegramHub({
-  url: "https://hub.example.com",          // adresse du hub
-  appKey: process.env.HUB_APP_KEY!,        // clé de l'app (le hub n'en connaît que le hash)
-  signingSecret: process.env.HUB_SIGNING_SECRET, // seulement pour recevoir des événements
-  bot: "ops",                              // bot par défaut ; chaque appel peut passer `bot`
+  url: "https://hub.example.com",          // address of the hub
+  appKey: process.env.HUB_APP_KEY!,        // the app's key (the hub only knows its hash)
+  signingSecret: process.env.HUB_SIGNING_SECRET, // only needed to receive events
+  bot: "ops",                              // default bot; each call can pass `bot`
 });
 ```
 
-| méthode | rôle |
+| method | purpose |
 |---|---|
-| `send({ chatId, text, parseMode?, threadId?, replyToMessageId?, silent?, buttons?, replyMarkup?, extra? })` | `sendMessage` ; texte brut de plus de 4096 caractères découpé par le hub (la dernière partie est renvoyée) |
+| `send({ chatId, text, parseMode?, threadId?, replyToMessageId?, silent?, buttons?, replyMarkup?, extra? })` | `sendMessage`; plain text longer than 4096 characters is split by the hub (the last part is returned) |
 | `edit({ chatId, messageId, text, … })` | `editMessageText` |
-| `answer({ callbackQueryId, text?, showAlert? })` | `answerCallbackQuery` pour les boutons propres à l'app |
-| `sendPhoto` / `sendDocument({ chatId, file, caption?, … })` | par URL HTTPS ou `file_id` |
+| `answer({ callbackQueryId, text?, showAlert? })` | `answerCallbackQuery` for the app's own buttons |
+| `sendPhoto` / `sendDocument({ chatId, file, caption?, … })` | by HTTPS URL or `file_id` |
 | `deleteMessage({ chatId, messageId })` | `deleteMessage` |
-| `call(method, params, bot?)` | toute méthode autorisée, paramètres Bot API bruts (`sendMediaGroup`, `sendChatAction`, `pinChatMessage`…) |
-| `prompt({ chatId, text, options \| input, mode?, ttlSeconds?, role?, metadata?, … })` | message d'action générique (voir plus bas) |
-| `ask({ chatId, text, options })` | question à boutons, réponse unique |
-| `askText({ chatId, text, placeholder? })` | question à réponse libre (ForceReply) |
-| `updatePrompt(id, { text?, options? })` / `closePrompt(id, { text? })` / `getPrompt(id)` | faire évoluer ou clore un prompt |
-| `broadcast({ chatIds, params, method? })` / `getBroadcast(id)` | envoi à plusieurs chats via la file, résultat par chat |
-| `downloadFile(fileId)` | télécharge un fichier reçu (le token reste dans le hub) |
-| `verifyAndParse(headers, rawBody)` | vérifie et décode un événement |
+| `call(method, params, bot?)` | any allowed method, with raw Bot API parameters (`sendMediaGroup`, `sendChatAction`, `pinChatMessage`…) |
+| `prompt({ chatId, text, options \| input, mode?, ttlSeconds?, role?, metadata?, … })` | generic action message (see below) |
+| `ask({ chatId, text, options })` | question with buttons, single answer |
+| `askText({ chatId, text, placeholder? })` | question with a free-text answer (ForceReply) |
+| `updatePrompt(id, { text?, options? })` / `closePrompt(id, { text? })` / `getPrompt(id)` | change or close a prompt |
+| `broadcast({ chatIds, params, method? })` / `getBroadcast(id)` | send to several chats through the queue, with a result per chat |
+| `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
+| `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
-`buttons` est un raccourci pour un clavier inline : `[[{ text: "Valider", data: "rv:ok:42" }, { text: "Doc", url: "https://…" }]]`.
-`replyMarkup` accepte tel quel un clavier inline, un clavier de réponse (`keyboard`), `remove_keyboard` ou `force_reply`.
+`buttons` is a shortcut for an inline keyboard: `[[{ text: "Approve", data: "rv:ok:42" }, { text: "Docs", url: "https://…" }]]`.
+`replyMarkup` accepts an inline keyboard, a reply keyboard (`keyboard`), `remove_keyboard` or `force_reply` as is.
 
-Les erreurs sont des `HubApiError` (`status`, `description`, `retryAfter` en secondes pour un 429).
+Errors are `HubApiError` (`status`, `description`, and `retryAfter` in seconds for a 429).
 
-Échappement pour `parse_mode` : `escapeHtml`, `escapeMarkdownV2`, `escapeMarkdownV2Code`,
-`escapeMarkdownV2Url` (règles de https://core.telegram.org/bots/api#formatting-options).
+Escaping for `parse_mode`: `escapeHtml`, `escapeMarkdownV2`, `escapeMarkdownV2Code`,
+`escapeMarkdownV2Url` (rules from https://core.telegram.org/bots/api#formatting-options).
 
-## Recevoir les événements
+## Receiving events
 
-Le hub fait un `POST` JSON vers `deliveryUrl` avec :
+The hub sends a JSON `POST` to `deliveryUrl` with:
 
-| en-tête | contenu |
+| header | contents |
 |---|---|
-| `x-hub-timestamp` | secondes Unix de l'envoi |
-| `x-hub-signature` | `v1=` + HMAC-SHA256 hexadécimal de `"<timestamp>.<corps brut>"` avec le secret de l'app |
-| `x-hub-event-id` | identifiant stable de l'événement |
-| `x-hub-event-type` | `message`, `command`, `callback`, `answer` ou `member` |
+| `x-hub-timestamp` | Unix seconds at which the event was sent |
+| `x-hub-signature` | `v1=` + hexadecimal HMAC-SHA256 of `"<timestamp>.<raw body>"` with the app's secret |
+| `x-hub-event-id` | stable identifier of the event |
+| `x-hub-event-type` | `message`, `command`, `callback`, `answer` or `member` |
 
-Toute réponse 2xx vaut accusé de réception ; sinon le hub réessaie (backoff exponentiel), puis
-met l'événement en dead letter. Le SDK vérifie la signature **sur le corps brut** et refuse un
-horodatage à plus de 5 minutes (`toleranceSeconds`).
+Any 2xx response counts as an acknowledgement; otherwise the hub retries (exponential backoff), then
+moves the event to the dead letters. The SDK verifies the signature **on the raw body** and rejects a
+timestamp more than 5 minutes away (`toleranceSeconds`).
 
 ```ts
 import { nodeHandler, expressHandler, fetchHandler } from "@telegram-hub/sdk";
@@ -61,97 +61,97 @@ import { nodeHandler, expressHandler, fetchHandler } from "@telegram-hub/sdk";
 // node:http
 http.createServer(nodeHandler({ signingSecret }, onEvent));
 
-// Express : le corps doit rester brut sur cette route
+// Express: the body must stay raw on this route
 app.post("/telegram/events", express.raw({ type: "application/json" }), expressHandler({ signingSecret }, onEvent));
 
-// fetch (Hono, Bun, Deno, routes Next.js…) : (Request) => Promise<Response>
+// fetch (Hono, Bun, Deno, Next.js routes…): (Request) => Promise<Response>
 export const POST = fetchHandler({ signingSecret }, onEvent);
 ```
 
-Le gestionnaire répond 200 quand `onEvent` se termine, 401 si la signature est fausse, 500 si
-`onEvent` lève une erreur (le hub réessaiera). `express.raw` : https://expressjs.com/en/api/express/
+The handler answers 200 when `onEvent` finishes, 401 if the signature is wrong, and 500 if
+`onEvent` throws an error (the hub will retry). `express.raw`: https://expressjs.com/en/api/express/
 
-### Types d'événements
+### Event types
 
-Champs communs : `id`, `type`, `bot`, `updateId`, `receivedAt`, `chat`, `from`, `threadId`
-(sujet de forum), `update` (l'update Telegram brut).
+Common fields: `id`, `type`, `bot`, `updateId`, `receivedAt`, `chat`, `from`, `threadId`
+(forum topic), `update` (the raw Telegram update).
 
-| `type` | champs | origine |
+| `type` | fields | origin |
 |---|---|---|
-| `message` | `message`, `text` (texte ou légende), `files`, `edited`, `replyToMessageId` | message ou message édité |
-| `command` | `command` (minuscules, sans `/` ni `@bot`), `args` (payload pour `/start`), `message`, `files`, `edited` | `/commande` |
-| `callback` | `callbackQueryId`, `data`, `messageId`, `callbackQuery` | bouton de l'app (préfixe routé) ; l'app doit appeler `answer` |
-| `answer` | `promptId`, `kind` (`button`/`text`), `option`, `text`, `message`, `files`, `promptMessageId`, `closed`, `metadata` | réponse à un prompt ; le hub a déjà répondu au clic |
-| `member` | `scope` (`bot` = le bot lui-même ajouté/retiré/bloqué, `user`), `member`, `oldStatus`, `newStatus`, `change` | `my_chat_member` / `chat_member` |
+| `message` | `message`, `text` (text or caption), `files`, `edited`, `replyToMessageId` | message or edited message |
+| `command` | `command` (lowercase, without `/` or `@bot`), `args` (payload for `/start`), `message`, `files`, `edited` | `/command` |
+| `callback` | `callbackQueryId`, `data`, `messageId`, `callbackQuery` | app button (routed prefix); the app must call `answer` |
+| `answer` | `promptId`, `kind` (`button`/`text`), `option`, `text`, `message`, `files`, `promptMessageId`, `closed`, `metadata` | answer to a prompt; the hub has already answered the click |
+| `member` | `scope` (`bot` = the bot itself added/removed/blocked, `user`), `member`, `oldStatus`, `newStatus`, `change` | `my_chat_member` / `chat_member` |
 
-`files` décrit les pièces jointes (`kind`, `fileId`, `fileUniqueId`, `fileSize`, `fileName`,
-`mimeType`) ; le contenu se récupère avec `hub.downloadFile(fileId)`.
+`files` describes the attachments (`kind`, `fileId`, `fileUniqueId`, `fileSize`, `fileName`,
+`mimeType`); the content is fetched with `hub.downloadFile(fileId)`.
 
-### Livraison au moins une fois : idempotence
+### At-least-once delivery: idempotency
 
-Un même événement peut arriver deux fois (une réponse perdue entre l'app et le hub suffit).
-`event.id` est **stable** : il vaut `<bot>:<update_id>` et ne change pas d'une livraison à
-l'autre. Pour une action qui ne doit se produire qu'une fois (facturation, publication) :
+The same event can arrive twice (a response lost between the app and the hub is enough).
+`event.id` is **stable**: it is `<bot>:<update_id>` and does not change from one delivery to
+the next. For an action that must happen only once (billing, publishing):
 
-- **recommandé** : écrire `event.id` dans une table à clé unique **dans la même transaction**
-  que l'effet ; un doublon échoue sur la contrainte et ne fait rien ;
-- **simple** (un seul process) : `runOnce(memoryIdempotencyStore(), event.id, handler)` ; ne
-  protège pas entre redémarrages ni entre réplicas ;
-- côté hub, un clic terminal ferme le prompt de façon atomique : un double clic ne produit
-  qu'un seul événement `answer` (les doublons d'update et de `callback_query.id` sont aussi
-  écartés).
+- **recommended**: write `event.id` to a table with a unique key **in the same transaction**
+  as the effect; a duplicate fails on the constraint and does nothing;
+- **simple** (a single process): `runOnce(memoryIdempotencyStore(), event.id, handler)`; it does not
+  protect across restarts or between replicas;
+- on the hub side, a terminal click closes the prompt atomically: a double click produces
+  only one `answer` event (duplicate updates and duplicate `callback_query.id` are also
+  dropped).
 
-## Prompts : messages d'action
+## Prompts: action messages
 
-Un prompt est un message dont le hub gère les boutons. Chaque clic revient à l'app qui a créé
-le prompt sous forme d'événement `answer`, et le hub répond lui-même au clic (`answerCallbackQuery`).
+A prompt is a message whose buttons are managed by the hub. Each click goes back to the app that created
+the prompt as an `answer` event, and the hub itself answers the click (`answerCallbackQuery`).
 
 ```ts
 const { promptId } = await hub.prompt({
   chatId,
-  text: "Lot 42 : 120 articles, 3 % indisponibles",
-  mode: "persistent",                     // reste ouvert jusqu'à une action terminale, closePrompt ou le TTL
+  text: "Batch 42: 120 items, 3% unavailable",
+  mode: "persistent",                     // stays open until a terminal action, closePrompt or the TTL
   options: [
-    [{ label: "Choisir un contact", value: "pick" }, { label: "Retirer le CC", value: "reset" }],
-    [{ label: "Publier", value: "post", terminal: true, role: "admin" }, { label: "Rejeter", value: "reject", terminal: true }],
-    [{ label: "Télécharger", url: "https://example.com/export.csv" }],
+    [{ label: "Pick a contact", value: "pick" }, { label: "Remove CC", value: "reset" }],
+    [{ label: "Publish", value: "post", terminal: true, role: "admin" }, { label: "Reject", value: "reject", terminal: true }],
+    [{ label: "Download", url: "https://example.com/export.csv" }],
   ],
-  metadata: { job: 42 },                  // renvoyé dans chaque événement answer
+  metadata: { job: 42 },                  // returned in every answer event
   ttlSeconds: 86400,
 });
 
-// en réaction à un clic : modifier le texte et/ou les boutons
-await hub.updatePrompt(promptId, { text: "Lot 42…\nCC : @contact", options: [...] });
-await hub.closePrompt(promptId, { text: "Publié" });
+// in reaction to a click: change the text and/or the buttons
+await hub.updatePrompt(promptId, { text: "Batch 42…\nCC: @contact", options: [...] });
+await hub.closePrompt(promptId, { text: "Published" });
 ```
 
-- `mode: "once"` (défaut, et ce que fait `ask`) : le premier clic ferme le prompt ;
-  `"persistent"` : chaque clic est livré, seules les options `terminal: true` ferment.
-- Une action terminale ferme le prompt **avant** de livrer l'événement (mise à jour
-  conditionnelle en base) : deux clics simultanés ne produisent qu'un événement. Le hub ajoute
-  « → choix (prénom) » au message et retire les boutons.
-- Remplacer les boutons incrémente une version encodée dans `callback_data` : un clic sur un
-  ancien clavier est refusé (« Ce message a changé, réessayez. »).
-- `role` (sur une option ou tout le prompt) réserve le clic aux membres d'un rôle du bot.
-- `askText` / `input: { placeholder }` envoie un ForceReply ; la réponse de l'utilisateur à
-  ce message arrive en `answer` de `kind: "text"`.
-- Prompt expiré : le clic reçoit « Cette question a expiré. » ; le hub retire les boutons.
+- `mode: "once"` (the default, and what `ask` does): the first click closes the prompt;
+  `"persistent"`: every click is delivered, and only the `terminal: true` options close it.
+- A terminal action closes the prompt **before** delivering the event (conditional
+  update in the database): two simultaneous clicks produce only one event. The hub appends
+  "→ choice (first name)" to the message and removes the buttons.
+- Replacing the buttons increments a version encoded in `callback_data`: a click on an
+  old keyboard is refused ("This message has changed, please try again.").
+- `role` (on an option or on the whole prompt) reserves the click for members of a role of the bot.
+- `askText` / `input: { placeholder }` sends a ForceReply; the user's reply to
+  that message arrives as an `answer` of `kind: "text"`.
+- Expired prompt: the click receives "This question has expired."; the hub removes the buttons.
 
 ## Broadcast
 
 ```ts
-const { broadcastId } = await hub.broadcast({ chatIds: [111, 222, -100333], params: { text: "Maintenance à 22 h" } });
+const { broadcastId } = await hub.broadcast({ chatIds: [111, 222, -100333], params: { text: "Maintenance at 22:00" } });
 const status = await hub.getBroadcast(broadcastId); // { total, pending, sent, failed, results: [{ chatId, status, messageId?, error? }] }
 ```
 
-Chaque envoi passe par la file persistante : limites de débit respectées, ordre conservé par
-chat, `429` réessayés après `retry_after`, refus définitifs (bot bloqué, chat introuvable)
-rapportés en `failed` sans retry.
+Each send goes through the persistent queue: rate limits are respected, order is kept per
+chat, `429` responses are retried after `retry_after`, and permanent refusals (bot blocked, chat not found)
+are reported as `failed` without a retry.
 
-## NestJS (sans dépendance Nest dans le SDK)
+## NestJS (no Nest dependency in the SDK)
 
 ```ts
-// main.ts : garder le corps brut (https://docs.nestjs.com/faq/raw-body)
+// main.ts: keep the raw body (https://docs.nestjs.com/faq/raw-body)
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
 // telegram-hub.provider.ts
@@ -188,45 +188,45 @@ export class TelegramEventsController {
 }
 ```
 
-Le SDK est un module ESM sans `await` de premier niveau : un projet Nest compilé en CommonJS le
-charge avec `require()` sur Node 24 (le test `packaging` du dépôt le vérifie). Côté TypeScript,
-utilisez `"module": "nodenext"` pour que l'import d'un paquet ESM depuis du CommonJS soit accepté.
+The SDK is an ESM module without top-level `await`: a Nest project compiled to CommonJS
+loads it with `require()` on Node 24 (the repository's `packaging` test checks this). On the TypeScript side,
+use `"module": "nodenext"` so that importing an ESM package from CommonJS is accepted.
 
-## API HTTP
+## HTTP API
 
-Authentification : `Authorization: Bearer <clé d'app>`. Réponses au format de la Bot API :
-`{ "ok": true, "result": … }` ou `{ "ok": false, "error_code": 400, "description": "…", "parameters": { "retry_after": 3 } }`.
+Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API format:
+`{ "ok": true, "result": … }` or `{ "ok": false, "error_code": 400, "description": "…", "parameters": { "retry_after": 3 } }`.
 
-| méthode et chemin | rôle |
+| method and path | purpose |
 |---|---|
-| `POST /v1/bots/<bot>/<méthode>` | appel Bot API (JSON) ; méthodes permises : `sendMessage`, `editMessageText`, `editMessageCaption`, `editMessageReplyMarkup`, `editMessageMedia`, `answerCallbackQuery`, `sendPhoto`, `sendDocument`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendMediaGroup`, `sendLocation`, `sendChatAction`, `copyMessage`, `forwardMessage`, `deleteMessage`, `pinChatMessage`, `unpinChatMessage`, `getChat`, plus `options.extraMethods` |
-| `POST /v1/bots/<bot>/prompts` | créer un prompt (corps : voir `prompt()`) |
-| `GET /v1/prompts/<id>` | état d'un prompt de l'app |
+| `POST /v1/bots/<bot>/<method>` | Bot API call (JSON); allowed methods: `sendMessage`, `editMessageText`, `editMessageCaption`, `editMessageReplyMarkup`, `editMessageMedia`, `answerCallbackQuery`, `sendPhoto`, `sendDocument`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendMediaGroup`, `sendLocation`, `sendChatAction`, `copyMessage`, `forwardMessage`, `deleteMessage`, `pinChatMessage`, `unpinChatMessage`, `getChat`, plus `options.extraMethods` |
+| `POST /v1/bots/<bot>/prompts` | create a prompt (body: see `prompt()`) |
+| `GET /v1/prompts/<id>` | state of one of the app's prompts |
 | `PATCH /v1/prompts/<id>` | `{ text?, parseMode?, options? }` |
 | `POST /v1/prompts/<id>/close` | `{ text?, parseMode? }` |
 | `POST /v1/bots/<bot>/broadcasts` | `{ chatIds, params, method? }` |
-| `GET /v1/broadcasts/<id>` | résultat par chat |
-| `GET /v1/bots/<bot>/files/<file_id>` | contenu du fichier (`application/octet-stream`), 20 Mo max |
+| `GET /v1/broadcasts/<id>` | result per chat |
+| `GET /v1/bots/<bot>/files/<file_id>` | file content (`application/octet-stream`), 20 MB max |
 
-Codes : 400 requête invalide (texte vide, `callback_data` hors préfixe ou > 64 octets…),
-401 clé absente ou fausse, 403 bot, méthode ou chat non autorisé, 404 inconnu, 409 prompt déjà
-fermé, 429 limite de débit (avec `retry_after`), 502 Telegram injoignable. Les erreurs de
-Telegram sont renvoyées avec leur code et leur description.
+Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
+401 missing or wrong key, 403 bot, method or chat not allowed, 404 unknown, 409 prompt already
+closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable. Errors from
+Telegram are returned with their code and description.
 
 ### Administration
 
 `Authorization: Bearer $HUB_ADMIN_KEY`.
 
-| chemin | rôle |
+| path | purpose |
 |---|---|
-| `GET /healthz` | sans authentification ; vérifie aussi la base |
-| `GET /admin/metrics` | compteurs, profondeur de file par état, dernière erreur et dernier update par bot, mémoire |
-| `GET /admin/bots` | `getMe` et `getWebhookInfo` de chaque bot |
-| `POST /admin/bots/<bot>/webhook` | (ré)enregistrer le webhook (`setWebhook`) |
-| `DELETE /admin/bots/<bot>/webhook?drop_pending_updates=true` | supprimer le webhook |
-| `POST /admin/bots/<bot>/commands` | publier les commandes décrites (`setMyCommands`) |
-| `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs par état (`pending`, `done`, `failed`, `dead`) ; contenu seulement avec `payload=true` |
-| `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` ou `{}` (toutes les dead letters) |
+| `GET /healthz` | no authentication; also checks the database |
+| `GET /admin/metrics` | counters, queue depth by state, last error and last update per bot, memory |
+| `GET /admin/bots` | `getMe` and `getWebhookInfo` of each bot |
+| `POST /admin/bots/<bot>/webhook` | (re)register the webhook (`setWebhook`) |
+| `DELETE /admin/bots/<bot>/webhook?drop_pending_updates=true` | delete the webhook |
+| `POST /admin/bots/<bot>/commands` | publish the described commands (`setMyCommands`) |
+| `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs by state (`pending`, `done`, `failed`, `dead`); content only with `payload=true` |
+| `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
 
-La CLI `tg-hub` enveloppe ces appels (`HUB_URL`, `HUB_ADMIN_KEY`) : `tg-hub bots`,
+The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
 `tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`.

@@ -1,77 +1,77 @@
 # Telegram Hub
 
-Une passerelle unique entre Telegram et tes projets. Le hub possède les bots (tokens,
-webhooks, polling), reçoit tous les updates, les route vers la bonne application et
-envoie les messages pour le compte des applications. Chaque projet s'intègre en quelques
-lignes avec le SDK TypeScript, sans réécrire la gestion de bot à chaque fois.
+A single gateway between Telegram and your projects. The hub owns the bots (tokens,
+webhooks, polling), receives all updates, routes them to the right application and
+sends messages on behalf of the applications. Each project integrates in a few
+lines with the TypeScript SDK, without rewriting the bot handling every time.
 
 ```
- Telegram ──webhook / long polling──▶  Telegram Hub  ──événements signés (HMAC)──▶  app A, app B…
-          ◀──── Bot API (token) ─────  (un process, ◀──── API /v1 (clé d'app) ─────  (SDK)
+ Telegram ──webhook / long polling──▶  Telegram Hub  ──signed events (HMAC)──▶  app A, app B…
+          ◀──── Bot API (token) ─────  (one process, ◀──── /v1 API (app key) ───  (SDK)
                                          SQLite)
 ```
 
-Ce que le hub règle :
+What the hub takes care of:
 
-- **un seul consommateur par bot** : un webhook (ou une boucle de polling) par bot, tenu par
-  le hub. Les applications peuvent tourner sur plusieurs réplicas sans `409 Conflict` ;
-- **les tokens restent dans le hub** : une application n'a qu'une clé d'app, révocable,
-  limitée aux bots qu'on lui attribue ;
-- **routage** : commandes, préfixes de `callback_data`, deep links `/start <payload>`,
-  réponses à un message envoyé par une app, chats et sujets de forum, ajouts/retraits du bot ;
-- **livraison fiable** : file persistante, signature HMAC, retries avec backoff exponentiel,
-  dead letters consultables et rejouables ;
-- **messages d'action** (human-in-the-loop) : boutons dont chaque clic revient à l'app qui a
-  posé la question, éditables en plusieurs étapes, verrouillés après une action terminale
-  (un double clic ne déclenche pas deux fois une action facturable) ;
-- **limites Telegram respectées** côté hub (1 msg/s par chat, 20/min par groupe, ~30/s par bot)
-  avec gestion des `429 retry_after`.
+- **a single consumer per bot**: one webhook (or one polling loop) per bot, held by the
+  hub. Applications can run on several replicas without a `409 Conflict`;
+- **tokens stay in the hub**: an application only has an app key, which can be revoked and
+  is limited to the bots assigned to it;
+- **routing**: commands, `callback_data` prefixes, `/start <payload>` deep links,
+  replies to a message sent by an app, chats and forum topics, the bot being added or removed;
+- **reliable delivery**: persistent queue, HMAC signature, retries with exponential backoff,
+  dead letters that can be inspected and replayed;
+- **action messages** (human-in-the-loop): buttons whose every click goes back to the app that
+  asked the question, editable in several steps, locked after a terminal action
+  (a double click does not trigger a billable action twice);
+- **Telegram limits respected** on the hub side (1 msg/s per chat, 20/min per group, ~30/s per bot)
+  with handling of `429 retry_after`.
 
-Zéro dépendance d'exécution en dehors de Node.js : `node:http`, `node:sqlite`, `node:crypto`,
-`fetch`. Configuration en JSON (pas de dépendance YAML).
+No runtime dependency outside Node.js: `node:http`, `node:sqlite`, `node:crypto`,
+`fetch`. Configuration is JSON (no YAML dependency).
 
-## Démarrage en 5 minutes (local, long polling)
+## Quick start in 5 minutes (local, long polling)
 
-Prérequis : Node.js 24 ou plus, un bot créé avec [@BotFather](https://t.me/BotFather).
+Prerequisites: Node.js 24 or later, a bot created with [@BotFather](https://t.me/BotFather).
 
 ```bash
-git clone <ce dépôt> telegram-hub && cd telegram-hub
+git clone <this repository> telegram-hub && cd telegram-hub
 npm ci && npm run build
 
-# 1. une clé pour ton app : garde la clé pour l'app, mets le hash dans la config
+# 1. a key for your app: keep the key for the app, put the hash in the config
 node packages/cli/dist/main.js new-key
 ```
 
-Crée `hub.config.json` (le cas le plus simple : une app qui ne fait qu'envoyer) :
+Create `hub.config.json` (the simplest case: an app that only sends):
 
 ```json
 {
   "bots": { "notify": { "tokenEnv": "NOTIFY_BOT_TOKEN" } },
-  "apps": { "billing": { "keySha256": "<keySha256 affiché par new-key>", "bots": ["notify"] } }
+  "apps": { "billing": { "keySha256": "<keySha256 printed by new-key>", "bots": ["notify"] } }
 }
 ```
 
-Lance le hub (sans `publicUrl`, il utilise le long polling) :
+Start the hub (without `publicUrl`, it uses long polling):
 
 ```bash
-NOTIFY_BOT_TOKEN='123456789:<token BotFather>' npm start
+NOTIFY_BOT_TOKEN='123456789:<BotFather token>' npm start
 ```
 
-Depuis n'importe quel projet :
+From any project:
 
 ```ts
 import { createTelegramHub } from "@telegram-hub/sdk";
 
 const hub = createTelegramHub({ url: "http://localhost:8080", appKey: process.env.HUB_APP_KEY!, bot: "notify" });
-await hub.send({ chatId: 123456789, text: "Facture 42 payée" });
+await hub.send({ chatId: 123456789, text: "Invoice 42 paid" });
 ```
 
-Pour trouver ton `chatId` : envoie un message au bot, puis lis `chat.id` dans les logs de debug
-du hub (`HUB_LOG_LEVEL=debug`) ou dans l'événement reçu par une app.
+To find your `chatId`: send a message to the bot, then read `chat.id` in the hub's debug logs
+(`HUB_LOG_LEVEL=debug`) or in the event received by an app.
 
-## Recevoir des commandes et des clics
+## Receiving commands and clicks
 
-Ajoute une adresse de livraison et un secret de signature à l'app, et des routes au bot :
+Add a delivery address and a signing secret to the app, and routes to the bot:
 
 ```json
 {
@@ -80,7 +80,7 @@ Ajoute une adresse de livraison et un secret de signature à l'app, et des route
       "tokenEnv": "OPS_BOT_TOKEN",
       "access": { "chats": [123456789] },
       "routes": [
-        { "command": "status", "description": "État des services", "app": "ops-api" },
+        { "command": "status", "description": "Service status", "app": "ops-api" },
         { "app": "ops-api" }
       ]
     }
@@ -104,93 +104,93 @@ const hub = createTelegramHub({ url: process.env.HUB_URL!, appKey: process.env.H
 
 createServer(nodeHandler({ signingSecret: process.env.HUB_SIGNING_SECRET! }, async (event) => {
   if (event.type === "command" && event.command === "status") {
-    await hub.send({ chatId: event.chat!.id, text: "Tout va bien" });
+    await hub.send({ chatId: event.chat!.id, text: "All good" });
   }
   if (event.type === "command" && event.command === "deploy") {
-    await hub.ask({ chatId: event.chat!.id, text: "Déployer ?", options: ["Oui", "Non"] });
+    await hub.ask({ chatId: event.chat!.id, text: "Deploy?", options: ["Yes", "No"] });
   }
-  if (event.type === "answer" && event.option?.label === "Oui") {
-    // event.id est stable : clé d'idempotence (la livraison est « au moins une fois »)
+  if (event.type === "answer" && event.option?.label === "Yes") {
+    // event.id is stable: use it as an idempotency key (delivery is "at least once")
   }
 })).listen(3000);
 ```
 
-Exemple complet : [`examples/basic-app/app.ts`](examples/basic-app/app.ts) (commandes, `ask`,
-message d'action persistant). Adaptateurs Express et `fetch` (`Request` → `Response`), exemple
-NestJS : [docs/api.md](docs/api.md).
+Full example: [`examples/basic-app/app.ts`](examples/basic-app/app.ts) (commands, `ask`,
+persistent action message). Express and `fetch` (`Request` → `Response`) adapters, NestJS
+example: [docs/api.md](docs/api.md).
 
 ## Documentation
 
-| Document | Contenu |
+| Document | Contents |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | fichier de config, routes et ordre de priorité, contrôle d'accès, variables d'environnement |
-| [docs/api.md](docs/api.md) | SDK, API HTTP `/v1`, événements, prompts, broadcast, fichiers, admin, NestJS |
-| [docs/architecture.md](docs/architecture.md) | choix de conception et faits Telegram vérifiés (avec sources) |
-| [docs/deploiement.md](docs/deploiement.md) | VPS (Docker ou systemd), Railway, rotation des tokens et des clés |
-| [docs/migration.md](docs/migration.md) | migrer un bot existant (notifieur, bot de commandes en polling, bot HITL, bot de revue) |
+| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, environment variables |
+| [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
+| [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
+| [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, rotation of tokens and keys |
+| [docs/migration.md](docs/migration.md) | migrating an existing bot (notifier, polling command bot, HITL bot, review bot) |
 
-## Modèle de sécurité
+## Security model
 
-- **Tokens de bot** : uniquement dans l'environnement du hub (`tokenEnv`), jamais dans le
-  fichier de config ni chez les apps. Le hub ne les écrit jamais dans les logs (masquage
-  systématique, y compris de tout ce qui ressemble à un token).
-- **Webhook entrant** : Telegram envoie `X-Telegram-Bot-Api-Secret-Token` ; le hub compare en
-  temps constant avec un secret dérivé par bot de `HUB_WEBHOOK_SECRET`. Sans le bon secret : 401.
-- **Clés d'app** : le hub ne stocke que leur SHA-256 (`keySha256`) ; comparaison en temps
-  constant. Chaque app n'utilise que les bots listés dans sa config, et ne peut appeler que les
-  méthodes Bot API autorisées (jamais `setWebhook`, `getUpdates`, `getFile`, `logOut`…).
-- **Événements sortants** : signés HMAC-SHA256 sur `timestamp.corps` ; le SDK refuse une
-  signature fausse ou un horodatage hors fenêtre (5 minutes par défaut, contre le rejeu).
-- **Contrôle d'accès** : listes de chats et d'utilisateurs par bot et par route, rôles
-  (ex. seul un `admin` peut appuyer sur « Publier »). Ce qui est refusé est ignoré et journalisé
-  en debug. La liste de chats d'un bot limite aussi les destinataires des envois.
-- **Boutons** : une app ne peut mettre dans `callback_data` que les préfixes routés vers elle ;
-  le préfixe `h` est réservé aux prompts du hub. Textes vides refusés (400).
-- **Admin** : `/admin/*` exige `HUB_ADMIN_KEY` (désactivé si la variable est absente).
-- **Logs** : JSON structuré ; ni token, ni clé, ni texte de message au niveau info.
+- **Bot tokens**: only in the hub's environment (`tokenEnv`), never in the config file
+  or in the apps. The hub never writes them to the logs (they are always masked,
+  including anything that looks like a token).
+- **Incoming webhook**: Telegram sends `X-Telegram-Bot-Api-Secret-Token`; the hub compares it in
+  constant time with a per-bot secret derived from `HUB_WEBHOOK_SECRET`. Without the right secret: 401.
+- **App keys**: the hub only stores their SHA-256 (`keySha256`); comparison in constant
+  time. Each app only uses the bots listed in its config, and can only call the allowed
+  Bot API methods (never `setWebhook`, `getUpdates`, `getFile`, `logOut`…).
+- **Outgoing events**: signed with HMAC-SHA256 over `timestamp.body`; the SDK rejects a wrong
+  signature or a timestamp outside the window (5 minutes by default, against replay).
+- **Access control**: lists of chats and users per bot and per route, roles
+  (for example only an `admin` can press "Publish"). What is refused is ignored and logged
+  at debug level. A bot's chat list also limits the recipients of outgoing messages.
+- **Buttons**: an app can only put prefixes routed to it in `callback_data`;
+  the prefix `h` is reserved for hub prompts. Empty texts are refused (400).
+- **Admin**: `/admin/*` requires `HUB_ADMIN_KEY` (disabled if the variable is absent).
+- **Logs**: structured JSON; no token, no key, no message text at info level.
 
-## Limites
+## Limits
 
-- **Une seule instance** par fichier SQLite (choix assumé, voir
-  [architecture](docs/architecture.md#une-seule-instance)). Les apps, elles, se répliquent librement.
-- Livraison **au moins une fois** et ordre garanti **par app et par chat** seulement.
-- Envoi de fichiers **par URL ou `file_id`** (pas d'upload multipart via le hub pour l'instant) ;
-  téléchargement limité à 20 Mo (limite de `getFile`).
-- Le découpage automatique des longs messages ne s'applique qu'au texte brut (sans
-  `parse_mode` ni `entities`).
-- Empreinte mesurée (Node 24.21, Linux x86-64, un bot en long polling contre un faux serveur
-  Bot API local, 5 appels `getUpdates` par seconde) : RSS d'environ 72 Mo au démarrage, palier
-  vers 100 Mo après quelques minutes, tas JavaScript stable entre 10 et 12 Mo. Aucune
-  dépendance d'exécution tierce (`node_modules` de production : 28 Ko de liens), image Docker
-  = `node:24-slim` + environ 1 Mo.
-- Hors périmètre : paiements, mode inline, Mini Apps, comptes business, et Claude Code Channels
-  (qui demande son propre bot, distinct du hub).
+- **A single instance** per SQLite file (a deliberate choice, see
+  [architecture](docs/architecture.md#a-single-instance)). The apps, on the other hand, can be replicated freely.
+- **At-least-once** delivery and ordering guaranteed **per app and per chat** only.
+- Files are sent **by URL or `file_id`** (no multipart upload through the hub for now);
+  downloads are limited to 20 MB (the `getFile` limit).
+- Automatic splitting of long messages only applies to plain text (without
+  `parse_mode` or `entities`).
+- Measured footprint (Node 24.21, Linux x86-64, one bot in long polling against a fake local
+  Bot API server, 5 `getUpdates` calls per second): RSS of about 72 MB at startup, levelling off
+  around 100 MB after a few minutes, JavaScript heap stable between 10 and 12 MB. No
+  third-party runtime dependency (production `node_modules`: 28 KB of links), Docker image
+  = `node:24-slim` + about 1 MB.
+- Out of scope: payments, inline mode, Mini Apps, business accounts, and Claude Code Channels
+  (which needs its own bot, separate from the hub).
 
-## Feuille de route
+## Roadmap
 
-1. **Premier client** : le module Telegram de Claude HQ, pour les notifications multi-comptes
-   (un bot partagé, une app par compte ou un `chat`/`thread` par compte).
-2. Upload de fichiers (multipart) par l'API `/v1`.
-3. Migration des bots existants (voir [docs/migration.md](docs/migration.md)).
+1. **First client**: the Telegram module of Claude HQ, for multi-account notifications
+   (one shared bot, one app per account or one `chat`/`thread` per account).
+2. File upload (multipart) through the `/v1` API.
+3. Migration of existing bots (see [docs/migration.md](docs/migration.md)).
 
-## Développement
+## Development
 
 ```bash
 npm ci
-npm run check   # typecheck + build + tests (node:test) : la seule porte, échoue au moindre problème
-npm run dev     # lance le hub depuis les sources (HUB_CONFIG, tokens… dans l'environnement)
+npm run check   # typecheck + build + tests (node:test): the only gate, fails on the slightest problem
+npm run dev     # runs the hub from the sources (HUB_CONFIG, tokens… in the environment)
 ```
 
-Le même `npm run check` tourne sur GitHub Actions à chaque push sur `main` et sur chaque pull
-request : `.github/workflows/ci.yml` appelle le workflow partagé `node-check.yml` du dépôt
-`AdilNouiri/.github`.
+The same `npm run check` runs on GitHub Actions on every push to `main` and on every pull
+request: `.github/workflows/ci.yml` calls the shared `node-check.yml` workflow of the
+`AdilNouiri/.github` repository.
 
-Structure :
+Layout:
 
 ```
-packages/sdk       client + récepteur pour les apps (aucune dépendance)
-packages/gateway   le service HTTP (webhook, polling, routage, file, prompts, admin)
-packages/cli       tg-hub : clés, vérification de config, commandes d'admin
-examples/          app minimale et configuration complète commentée dans docs/configuration.md
-docs/              documentation (français)
+packages/sdk       client + receiver for the apps (no dependencies)
+packages/gateway   the HTTP service (webhook, polling, routing, queue, prompts, admin)
+packages/cli       tg-hub: keys, config checks, admin commands
+examples/          minimal app and a full configuration (commented reference in docs/configuration.md)
+docs/              documentation
 ```

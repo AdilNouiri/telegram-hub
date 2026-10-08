@@ -213,7 +213,7 @@ describe("end to end", () => {
     assert.deepEqual(answers[0]!.metadata, { build: 7 });
 
     const callbackAnswers = telegram.callsTo("answerCallbackQuery").map((call) => call.params.text);
-    assert.deepEqual(callbackAnswers, ["No", "Déjà traité."]);
+    assert.deepEqual(callbackAnswers, ["No", "Already handled."]);
     const edit = telegram.callsTo("editMessageText")[0]!;
     assert.equal(edit.params.text, "Deploy?\n\n→ No (Alice)");
     assert.deepEqual(edit.params.reply_markup, { inline_keyboard: [] });
@@ -254,11 +254,11 @@ describe("end to end", () => {
     });
     assert.equal(updated.status, "open");
     await press(0, 1, MEMBER);
-    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Ce message a changé, réessayez.");
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "This message has changed, please try again.");
     assert.equal(app.events.length, 1);
 
     await press(1, 2, MEMBER);
-    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action non autorisée.");
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action not allowed.");
     assert.equal(app.events.length, 1, "a member without the admin role cannot post");
 
     await Promise.all([press(1, 2, OWNER), press(1, 2, OWNER)]);
@@ -281,7 +281,7 @@ describe("end to end", () => {
     await sleep(80);
     await pressAndDrain(`h:${prompt.promptId}:1:0`, { messageId: prompt.messageId });
     assert.equal(app.events.length, 0);
-    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Cette question a expiré.");
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "This question has expired.");
   });
 
   it("refuses a prompt button press whose callback query has no sender", async () => {
@@ -290,7 +290,7 @@ describe("end to end", () => {
     delete (update.callback_query as { from?: unknown }).from;
     await deliver(update);
     assert.equal(app.events.length, 0);
-    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action non autorisée.");
+    assert.equal(telegram.callsTo("answerCallbackQuery").at(-1)!.params.text, "Action not allowed.");
     assert.equal((await sdk.getPrompt(prompt.promptId)).status, "open");
   });
 

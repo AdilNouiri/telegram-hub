@@ -1,11 +1,11 @@
 # Configuration
 
-Le hub lit un fichier JSON (`HUB_CONFIG`, par défaut `hub.config.json`) ou la même
-configuration directement dans la variable `HUB_CONFIG_JSON`. Le fichier ne contient **aucun
-secret** : des noms de variables d'environnement et des empreintes SHA-256, rien d'autre. Il
-peut donc être versionné.
+The hub reads a JSON file (`HUB_CONFIG`, `hub.config.json` by default) or the same
+configuration directly from the `HUB_CONFIG_JSON` variable. The file contains **no
+secret**: only names of environment variables and SHA-256 hashes, nothing else. It
+can therefore be put under version control.
 
-Toute erreur est signalée au démarrage avec son chemin, toutes à la fois :
+Every error is reported at startup with its path, all at once:
 
 ```
 invalid hub configuration:
@@ -14,10 +14,10 @@ invalid hub configuration:
   - environment: missing variable(s): OPS_BOT_TOKEN
 ```
 
-Vérification hors ligne : `tg-hub check-config hub.config.json` (ajouter `--skip-env` pour
-ne contrôler que la structure, sans les variables d'environnement).
+Offline check: `tg-hub check-config hub.config.json` (add `--skip-env` to
+check only the structure, without the environment variables).
 
-## Cas minimal : une app qui envoie seulement
+## Minimal case: an app that only sends
 
 ```json
 {
@@ -26,120 +26,120 @@ ne contrôler que la structure, sans les variables d'environnement).
 }
 ```
 
-## Référence
+## Reference
 
 ```jsonc
 {
-  "publicUrl": "https://hub.example.com",   // URL publique HTTPS du hub ; requise pour le mode webhook
-  "transport": "webhook",                   // défaut pour tous les bots : webhook si publicUrl, sinon polling
+  "publicUrl": "https://hub.example.com",   // public HTTPS URL of the hub; required for webhook mode
+  "transport": "webhook",                   // default for all bots: webhook if publicUrl is set, otherwise polling
   "bots": {
-    "<bot>": {                              // [a-z0-9_-], 32 caractères max ; apparaît dans les URL
-      "tokenEnv": "OPS_BOT_TOKEN",          // variable qui contient le token BotFather
-      "transport": "polling",               // optionnel, remplace le défaut pour ce bot
-      "access": {                           // optionnel : qui peut parler au bot
-        "chats": [111, -1001234567890],     //   chats autorisés (privé = id de l'utilisateur)
-        "users": [222],                     //   utilisateurs autorisés…
-        "roles": ["admin"]                  //   …ou membres de ces rôles
+    "<bot>": {                              // [a-z0-9_-], 32 characters max; appears in URLs
+      "tokenEnv": "OPS_BOT_TOKEN",          // variable that holds the BotFather token
+      "transport": "polling",               // optional, overrides the default for this bot
+      "access": {                           // optional: who can talk to the bot
+        "chats": [111, -1001234567890],     //   allowed chats (private chat = the user's id)
+        "users": [222],                     //   allowed users…
+        "roles": ["admin"]                  //   …or members of these roles
       },
-      "roles": { "admin": [111] },          // rôles : nom -> ids d'utilisateurs Telegram
-      "routes": [ /* voir plus bas, l'ordre compte */ ]
+      "roles": { "admin": [111] },          // roles: name -> Telegram user ids
+      "routes": [ /* see below, order matters */ ]
     }
   },
   "apps": {
     "<app>": {
-      "keySha256": "<64 hex>",              // empreinte de la clé d'app (tg-hub new-key)…
-      "keyEnv": "APP_KEY",                  // …ou la clé elle-même dans une variable (l'un ou l'autre)
-      "bots": ["ops"],                      // bots que l'app peut utiliser (envoi et réception)
-      "deliveryUrl": "https://app/events",  // optionnel : où livrer les événements
-      "signingSecretEnv": "APP_SIGNING_SECRET" // requis avec deliveryUrl ; secret HMAC partagé (32+ car.)
+      "keySha256": "<64 hex>",              // hash of the app key (tg-hub new-key)…
+      "keyEnv": "APP_KEY",                  // …or the key itself in a variable (one or the other)
+      "bots": ["ops"],                      // bots the app can use (sending and receiving)
+      "deliveryUrl": "https://app/events",  // optional: where to deliver events
+      "signingSecretEnv": "APP_SIGNING_SECRET" // required with deliveryUrl; shared HMAC secret (32+ chars)
     }
   },
-  "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optionnel : où le hub signale ses pannes
-  "options": {                              // tout est optionnel ; valeurs par défaut :
-    "maxDeliveryAttempts": 10,              // tentatives avant dead letter
-    "retryBaseMs": 2000,                    // premier délai de retry, doublé à chaque essai (±20 %)
-    "retryMaxMs": 900000,                   // plafond du délai (15 min)
-    "deliveryTimeoutMs": 10000,             // délai max d'une livraison à une app
-    "promptTtlSeconds": 86400,              // durée de vie par défaut d'un prompt
-    "maxPromptTtlSeconds": 604800,          // plafond (7 jours)
-    "maxDownloadBytes": 20971520,           // 20 Mo, la limite de getFile
-    "retentionDays": 7,                     // historique conservé (dédoublonnage, jobs terminés, réponses)
-    "extraMethods": ["sendPoll"],           // méthodes Bot API supplémentaires permises aux apps
+  "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
+  "options": {                              // everything is optional; default values:
+    "maxDeliveryAttempts": 10,              // attempts before a dead letter
+    "retryBaseMs": 2000,                    // first retry delay, doubled at each attempt (±20%)
+    "retryMaxMs": 900000,                   // delay ceiling (15 min)
+    "deliveryTimeoutMs": 10000,             // maximum time for one delivery to an app
+    "promptTtlSeconds": 86400,              // default lifetime of a prompt
+    "maxPromptTtlSeconds": 604800,          // ceiling (7 days)
+    "maxDownloadBytes": 20971520,           // 20 MB, the getFile limit
+    "retentionDays": 7,                     // history kept (deduplication, finished jobs, answers)
+    "extraMethods": ["sendPoll"],           // additional Bot API methods allowed to apps
     "rateLimits": { "perChatPerSecond": 1, "perGroupPerMinute": 20, "globalPerSecond": 30, "maxWaitMs": 10000 }
   }
 }
 ```
 
-Une configuration complète (plusieurs apps par bot, plusieurs bots par app, une app
-send-only) : [`examples/hub.config.example.json`](../examples/hub.config.example.json).
+A complete configuration (several apps per bot, several bots per app, a
+send-only app): [`examples/hub.config.example.json`](../examples/hub.config.example.json).
 
 ## Routes
 
-Une route associe des **clés de correspondance** à une ou plusieurs apps. Toutes les clés
-présentes doivent correspondre (ET logique). Une route sans clé attrape tout.
+A route associates **matching keys** with one or more apps. All the keys
+present must match (logical AND). A route without keys catches everything.
 
-| clé | correspond à |
+| key | matches |
 |---|---|
-| `command` | une commande (`/status`, `/status@monbot`), nom ou liste de noms, en minuscules |
-| `description` | pas une clé : publie la commande dans le menu du bot (`setMyCommands`) |
-| `startPayload` | un deep link `/start <payload>` dont le payload commence par cette valeur |
-| `callbackPrefix` | un clic dont `callback_data` vaut `<préfixe>` ou commence par `<préfixe>:` |
-| `chat` | un id de chat ou une liste |
-| `thread` | un sujet de forum (`message_thread_id`) ou une liste |
-| `update` | un type d'update : `message`, `edited_message`, `callback_query`, `my_chat_member`, `chat_member` |
-| `access` | pas une clé : condition d'accès (`chats`, `users`, `roles`) de la route |
-| `app` | l'app destinataire, ou une liste d'apps (chacune reçoit l'événement) |
+| `command` | a command (`/status`, `/status@mybot`), a name or a list of names, in lowercase |
+| `description` | not a key: publishes the command in the bot's menu (`setMyCommands`) |
+| `startPayload` | a `/start <payload>` deep link whose payload starts with this value |
+| `callbackPrefix` | a click whose `callback_data` is `<prefix>` or starts with `<prefix>:` |
+| `chat` | a chat id or a list |
+| `thread` | a forum topic (`message_thread_id`) or a list |
+| `update` | an update type: `message`, `edited_message`, `callback_query`, `my_chat_member`, `chat_member` |
+| `access` | not a key: the route's access condition (`chats`, `users`, `roles`) |
+| `app` | the destination app, or a list of apps (each one receives the event) |
 
-### Ordre de priorité
+### Order of precedence
 
-Pour chaque update, la première règle qui s'applique gagne :
+For each update, the first rule that applies wins:
 
-1. **`access` du bot** : un chat ou un utilisateur hors liste est ignoré (journalisé en debug).
-2. **Prompts du hub** : un clic sur un bouton de prompt (`callback_data` en `h:…`) ou une
-   réponse à un prompt texte ouvert va à l'app qui a créé le prompt.
-3. **Réponse à un message d'app** : un message (hors commande) qui répond à un message envoyé
-   par une app via le hub revient à cette app (`replyToMessageId` dans l'événement), tant que
-   l'envoi a moins de `retentionDays` jours.
-4. **Routes**, dans l'ordre du fichier. Si la première route qui correspond a un `access` que
-   l'update ne satisfait pas, l'update est ignoré : il ne « tombe » pas sur la route suivante.
-5. Rien ne correspond : ignoré (journalisé en debug). Un clic ignoré reçoit quand même un
-   `answerCallbackQuery`, sinon le bouton reste en chargement côté utilisateur.
+1. **The bot's `access`**: a chat or a user outside the list is ignored (logged at debug level).
+2. **Hub prompts**: a click on a prompt button (`callback_data` starting with `h:…`) or a
+   reply to an open text prompt goes to the app that created the prompt.
+3. **Reply to an app's message**: a message (other than a command) that replies to a message sent
+   by an app through the hub goes back to that app (`replyToMessageId` in the event), as long as
+   the sent message is less than `retentionDays` days old.
+4. **Routes**, in file order. If the first matching route has an `access` that
+   the update does not satisfy, the update is ignored: it does not "fall through" to the next route.
+5. Nothing matches: ignored (logged at debug level). An ignored click still receives an
+   `answerCallbackQuery`, otherwise the button stays in the loading state for the user.
 
-Placez donc les routes spécifiques avant les routes générales, et la route attrape-tout
-(`{ "app": "…" }`) en dernier.
+So put specific routes before general ones, and the catch-all route
+(`{ "app": "…" }`) last.
 
-### Contrôle d'accès
+### Access control
 
-- `access.chats` limite le chat ; `access.users` et `access.roles` limitent l'utilisateur
-  (être dans l'une **ou** l'autre liste suffit). Si les deux sont présents, les deux conditions
-  s'appliquent.
-- Le même `access` de bot limite les **envois** : une app ne peut écrire qu'aux chats listés
-  (et aux conversations privées des utilisateurs listés).
-- Les boutons de prompt peuvent exiger un rôle (`role` sur l'option ou sur le prompt) : utile
-  pour réserver une action facturable à un administrateur.
+- `access.chats` limits the chat; `access.users` and `access.roles` limit the user
+  (being in either list is enough). If both are present, both conditions
+  apply.
+- The same bot `access` limits **sends**: an app can only write to the listed chats
+  (and to the private conversations of the listed users).
+- Prompt buttons can require a role (`role` on the option or on the prompt): useful
+  to reserve a billable action for an administrator.
 
-### `callback_data` des apps
+### The apps' `callback_data`
 
-Une app qui envoie ses propres boutons doit préfixer `callback_data` par un `callbackPrefix`
-routé vers elle (`"rv:approve:42"`) ; le hub refuse les autres (400) et les données de plus de
-64 octets (limite de Telegram). Le préfixe `h` est réservé aux prompts du hub.
+An app that sends its own buttons must prefix `callback_data` with a `callbackPrefix`
+routed to it (`"rv:approve:42"`); the hub refuses the others (400) and data longer than
+64 bytes (a Telegram limit). The prefix `h` is reserved for hub prompts.
 
-## Variables d'environnement
+## Environment variables
 
-| variable | rôle |
+| variable | purpose |
 |---|---|
-| `HUB_CONFIG` | chemin du fichier de config (défaut `hub.config.json`) |
-| `HUB_CONFIG_JSON` | configuration complète en ligne (prioritaire sur `HUB_CONFIG`) |
-| `HUB_DB_PATH` | fichier SQLite (défaut `data/hub.sqlite`) |
-| `HUB_PORT` / `PORT` | port HTTP (défaut 8080 ; `PORT` est celui qu'injecte Railway) |
-| `HUB_HOST` | interface d'écoute (défaut `0.0.0.0`) |
-| `HUB_LOG_LEVEL` | `debug`, `info` (défaut), `warn`, `error` |
-| `HUB_TRANSPORT` | force `polling` ou `webhook` pour tous les bots (pratique en local) |
-| `HUB_ADMIN_KEY` | clé de l'API d'admin, 32+ caractères ; sans elle, `/admin` est désactivé |
-| `HUB_WEBHOOK_SECRET` | secret maître (32+ car.) dont dérive le `secret_token` de chaque bot ; requis en mode webhook |
-| `HUB_TELEGRAM_API_URL` | URL de la Bot API (défaut `https://api.telegram.org`), pour un serveur Bot API local |
-| *`tokenEnv`* | un token par bot |
-| *`signingSecretEnv`* | un secret de signature par app qui reçoit des événements |
-| *`keyEnv`* | la clé d'une app, si elle n'est pas donnée par `keySha256` |
+| `HUB_CONFIG` | path of the config file (default `hub.config.json`) |
+| `HUB_CONFIG_JSON` | full configuration inline (takes precedence over `HUB_CONFIG`) |
+| `HUB_DB_PATH` | SQLite file (default `data/hub.sqlite`) |
+| `HUB_PORT` / `PORT` | HTTP port (default 8080; `PORT` is the one Railway injects) |
+| `HUB_HOST` | listening interface (default `0.0.0.0`) |
+| `HUB_LOG_LEVEL` | `debug`, `info` (default), `warn`, `error` |
+| `HUB_TRANSPORT` | forces `polling` or `webhook` for all bots (handy locally) |
+| `HUB_ADMIN_KEY` | admin API key, 32+ characters; without it, `/admin` is disabled |
+| `HUB_WEBHOOK_SECRET` | master secret (32+ chars) from which each bot's `secret_token` is derived; required in webhook mode |
+| `HUB_TELEGRAM_API_URL` | Bot API URL (default `https://api.telegram.org`), for a local Bot API server |
+| *`tokenEnv`* | one token per bot |
+| *`signingSecretEnv`* | one signing secret per app that receives events |
+| *`keyEnv`* | an app's key, if it is not given by `keySha256` |
 
-Node 24 lit un fichier `.env` sans dépendance : `node --env-file=.env packages/gateway/dist/main.js`.
+Node 24 reads a `.env` file without any dependency: `node --env-file=.env packages/gateway/dist/main.js`.
