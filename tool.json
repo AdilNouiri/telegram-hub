@@ -1,0 +1,28 @@
+{
+  "name": "Telegram Hub",
+  "category": "services",
+  "order": 40,
+  "summary": "One gateway between Telegram and the projects: the hub owns the bots, receives every update, routes it to the right app and delivers HMAC-signed events, with a persistent queue and retries. Each project plugs in with the TypeScript SDK.",
+  "runs": "One Node.js process; deployment on a VPS (Docker or systemd) or on Railway, documented",
+  "details": [
+    {
+      "label": "Stores",
+      "text": "An SQLite database, one instance per file"
+    },
+    {
+      "label": "Dependencies",
+      "text": "None at runtime besides Node.js 24"
+    }
+  ],
+  "commands": ["npm start", "npm run tg-hub"],
+  "links": [
+    {
+      "label": "API",
+      "href": "https://github.com/AdilNouiri/telegram-hub/blob/main/docs/api.md"
+    },
+    {
+      "label": "Deployment",
+      "href": "https://github.com/AdilNouiri/telegram-hub/blob/main/docs/deployment.md"
+    }
+  ]
+}
