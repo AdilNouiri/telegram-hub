@@ -54,6 +54,13 @@ check only the structure, without the environment variables).
       "signingSecretEnv": "APP_SIGNING_SECRET" // required with deliveryUrl; shared HMAC secret (32+ chars)
     }
   },
+  "groups": {                               // optional: Telegram groups known by a key (see "Named groups")
+    "<group>": {                            // [a-z0-9_-], 32 characters max, like bot names
+      "chatId": -1001234567890,             //   optional: the group's chat id, once known (negative)
+      "title": "Client",                    //   optional: a label for people
+      "bots": ["ops"]                       //   optional: the bots expected in the group
+    }
+  },
   "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
   "options": {                              // everything is optional; default values:
     "maxDeliveryAttempts": 10,              // attempts before a dead letter
@@ -85,6 +92,7 @@ present must match (logical AND). A route without keys catches everything.
 | `startPayload` | a `/start <payload>` deep link whose payload starts with this value |
 | `callbackPrefix` | a click whose `callback_data` is `<prefix>` or starts with `<prefix>:` |
 | `chat` | a chat id or a list |
+| `group` | the chat of a [named group](#named-groups), or a list of group keys; a group whose chat is not known yet matches nothing |
 | `thread` | a forum topic (`message_thread_id`) or a list |
 | `update` | an update type: `message`, `edited_message`, `callback_query`, `my_chat_member`, `chat_member` |
 | `access` | not a key: the route's access condition (`chats`, `users`, `roles`) |
@@ -108,6 +116,11 @@ For each update, the first rule that applies wins:
 So put specific routes before general ones, and the catch-all route
 (`{ "app": "…" }`) last.
 
+Before these rules, the hub records the bot's own membership changes (see
+[Named groups](#named-groups)). Recording them does not change where the update goes. A
+`/start@bot <token>` in a group whose token comes from `tg-hub groups add-link` links the group
+and reaches no app, whatever the access lists say.
+
 ### Access control
 
 - `access.chats` limits the chat; `access.users` and `access.roles` limit the user
@@ -123,6 +136,66 @@ So put specific routes before general ones, and the catch-all route
 An app that sends its own buttons must prefix `callback_data` with a `callbackPrefix`
 routed to it (`"rv:approve:42"`); the hub refuses the others (400) and data longer than
 64 bytes (a Telegram limit). The prefix `h` is reserved for hub prompts.
+
+## Named groups
+
+`groups` gives a Telegram group a key, such as `client` or `venture`, and lists the bots
+expected in it:
+
+```json
+"groups": {
+  "client": { "chatId": -1001234567890, "title": "Client", "bots": ["client_bot"] },
+  "venture": { "title": "Venture", "bots": ["venture_ops", "venture_alerts"] }
+}
+```
+
+The hub records which groups, supergroups and channels each bot is in, from the
+`my_chat_member` updates Telegram sends when the bot is added, promoted, restricted or removed:
+the chat id, title and type, the bot's status and administrator rights, and the date of the change.
+It records them before any access check, because a group that is being set up is not in any
+access list yet. Private chats are not recorded. `tg-hub groups` (`GET /admin/groups`) shows
+each declared group with the state of its expected bots, and every chat each bot is in. A bot
+that the hub has not seen join a group since it started recording shows the status `unknown`.
+
+Apps send to a group by its key instead of its chat id (`hub.send({ group: "client", text })`,
+or `"group": "client"` instead of `chat_id` in the HTTP API, see [api.md](api.md#sending-to-a-named-group)),
+and routes match a group by its key (`{ "group": "client", "app": "client-api" }`). The hub
+replaces the key by the group's chat id, then applies the usual checks.
+
+Declaring a group gives no access to it: when a bot has `access.chats`, the group's chat id must
+be in that list for the bot to receive its updates or send to it.
+
+### Adding a bot to a group and learning its chat id
+
+The Bot API cannot create a group or add a bot to one; a person does it in Telegram. The hub
+makes that one tap:
+
+```bash
+tg-hub groups add-link client_bot client --admin delete_messages+pin_messages
+```
+
+prints a link `https://t.me/<bot username>?startgroup=<token>&admin=delete_messages+pin_messages`.
+Opening it in Telegram lets you pick a group, adds the bot to it (as an administrator with those
+rights when `--admin` is given), and Telegram then sends `/start@<bot username> <token>` in that
+group. When the hub receives it, it links the group key to that chat: from then on, the group's
+chat id is known even without `chatId` in the configuration. The token is random, works once and
+expires after 24 hours. The `admin` values are the ones Telegram documents for bot links:
+`change_info`, `post_messages`, `edit_messages`, `delete_messages`, `restrict_members`,
+`invite_users`, `pin_messages`, `manage_topics`, `promote_members`, `manage_video_chats`,
+`anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`,
+`manage_direct_messages`, `manage_tags` (https://core.telegram.org/api/links#bot-links).
+
+- A configured `chatId` always wins over a linked chat. `tg-hub groups` shows where the chat id
+  comes from (`chatIdSource`: `config` or `link`), and `linkedChatId` when a link points
+  elsewhere than the configured chat.
+- The link lives in the hub's database. Copy the chat id into `chatId` (and into the bot's
+  `access.chats` when it has one) to keep it across a database loss and to make it visible in
+  the configuration.
+- `tg-hub groups leave <bot> <group>` makes the bot leave the group's chat (`leaveChat`). Removing
+  a bot as a person, creating or deleting a group are done in Telegram itself.
+- When Telegram turns a basic group into a supergroup (for example when topics are enabled), the
+  chat id changes (`migrate_to_chat_id`). The hub does not follow that change: update `chatId`, or
+  link the group again with a new `add-link`.
 
 ## Environment variables
 

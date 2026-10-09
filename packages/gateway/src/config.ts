@@ -15,6 +15,8 @@ export interface Route {
   startPayload?: string;
   callbackPrefix?: string;
   chats?: number[];
+  /** Keys of declared groups; the route matches their chats. */
+  groups?: string[];
   threads?: number[];
   updates?: UpdateKind[];
   access?: Access;
@@ -32,6 +34,15 @@ export interface BotConfig {
   access?: Access;
   roles: Record<string, number[]>;
   routes: Route[];
+}
+
+/** A Telegram group known by a key. */
+export interface GroupConfig {
+  key: string;
+  chatId?: number;
+  title?: string;
+  /** Bots expected in the group; `tg-hub groups` compares them with the bots actually in it. */
+  bots: string[];
 }
 
 export interface AppConfig {
@@ -68,6 +79,7 @@ export interface HubConfig {
   publicUrl?: string;
   bots: Map<string, BotConfig>;
   apps: Map<string, AppConfig>;
+  groups: Map<string, GroupConfig>;
   alerts?: { bot: string; chatId: number; threadId?: number };
   adminKey?: string;
   options: HubOptions;
@@ -212,7 +224,7 @@ function parseRoute(check: Checker, path: string, value: unknown): Route | undef
     check.fail(path, "must be an object");
     return undefined;
   }
-  check.allowedKeys(path, value, ["app", "command", "description", "startPayload", "callbackPrefix", "chat", "thread", "update", "access"]);
+  check.allowedKeys(path, value, ["app", "command", "description", "startPayload", "callbackPrefix", "chat", "group", "thread", "update", "access"]);
   const apps = check.strings(`${path}.app`, value.app, NAME_PATTERN);
   if (!apps || apps.length === 0) {
     if (value.app === undefined) check.fail(`${path}.app`, "is required");
@@ -239,6 +251,8 @@ function parseRoute(check: Checker, path: string, value: unknown): Route | undef
   }
   const chats = check.integers(`${path}.chat`, value.chat);
   if (chats) route.chats = chats;
+  const groups = check.strings(`${path}.group`, value.group, NAME_PATTERN);
+  if (groups) route.groups = groups;
   const threads = check.integers(`${path}.thread`, value.thread);
   if (threads) route.threads = threads;
   const updates = toList(value.update);
@@ -256,7 +270,7 @@ function parseRoute(check: Checker, path: string, value: unknown): Route | undef
 export function parseConfig(raw: unknown, env: Env): HubConfig {
   const check = new Checker();
   if (!isObject(raw)) throw new ConfigError(["root: must be a JSON object"]);
-  check.allowedKeys("root", raw, ["$schema", "publicUrl", "transport", "bots", "apps", "alerts", "options"]);
+  check.allowedKeys("root", raw, ["$schema", "publicUrl", "transport", "bots", "apps", "groups", "alerts", "options"]);
 
   let publicUrl: string | undefined;
   if (raw.publicUrl !== undefined) {
@@ -315,6 +329,8 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
       bots.set(name, bot);
     }
   }
+
+  const groups = parseGroups(check, raw.groups, bots);
 
   const webhookMaster = env.HUB_WEBHOOK_SECRET;
   if ([...bots.values()].some((bot) => bot.transport === "webhook")) {
@@ -386,6 +402,7 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
         prefixes.add(route.callbackPrefix);
       }
       for (const role of route.access?.roles ?? []) if (!bot.roles[role]) check.fail(`${path}.access.roles`, `unknown role "${role}"`);
+      for (const group of route.groups ?? []) if (!groups.has(group)) check.fail(`${path}.group`, `unknown group "${group}"`);
     });
     for (const role of bot.access?.roles ?? []) if (!bot.roles[role]) check.fail(`bots.${bot.name}.access.roles`, `unknown role "${role}"`);
     const published = bot.routes.filter((route) => route.description).length;
@@ -415,11 +432,48 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
   if (env.HUB_ADMIN_KEY !== undefined && env.HUB_ADMIN_KEY.length < 32) check.fail("env HUB_ADMIN_KEY", "must be at least 32 characters");
   if (check.problems.length > 0) throw new ConfigError(check.problems);
 
-  const config: HubConfig = { bots, apps, options };
+  const config: HubConfig = { bots, apps, groups, options };
   if (publicUrl) config.publicUrl = publicUrl;
   if (alerts) config.alerts = alerts;
   if (env.HUB_ADMIN_KEY) config.adminKey = env.HUB_ADMIN_KEY;
   return config;
+}
+
+function parseGroups(check: Checker, value: unknown, bots: Map<string, BotConfig>): Map<string, GroupConfig> {
+  const groups = new Map<string, GroupConfig>();
+  if (value === undefined) return groups;
+  if (!isObject(value)) {
+    check.fail("groups", "must be an object of group key to group");
+    return groups;
+  }
+  const groupOfChat = new Map<number, string>();
+  for (const [key, item] of Object.entries(value)) {
+    const path = `groups.${key}`;
+    if (!NAME_PATTERN.test(key)) check.fail(path, `group key must match ${NAME_PATTERN}`);
+    if (!isObject(item)) {
+      check.fail(path, "must be an object");
+      continue;
+    }
+    check.allowedKeys(path, item, ["chatId", "title", "bots"]);
+    const group: GroupConfig = { key, bots: check.strings(`${path}.bots`, item.bots, NAME_PATTERN) ?? [] };
+    for (const bot of group.bots) if (!bots.has(bot)) check.fail(`${path}.bots`, `unknown bot "${bot}"`);
+    if (item.chatId !== undefined) {
+      const chatId = item.chatId;
+      // Private chats have the user's positive id; groups, supergroups and channels have negative ids.
+      if (!Number.isSafeInteger(chatId) || (chatId as number) >= 0) check.fail(`${path}.chatId`, "must be a negative integer (the id of a group, supergroup or channel)");
+      else if (groupOfChat.has(chatId as number)) check.fail(`${path}.chatId`, `chat ${String(chatId)} is already the chat of group "${groupOfChat.get(chatId as number)}"`);
+      else {
+        group.chatId = chatId as number;
+        groupOfChat.set(group.chatId, key);
+      }
+    }
+    if (item.title !== undefined) {
+      const title = check.string(`${path}.title`, item.title);
+      if (title) group.title = title;
+    }
+    groups.set(key, group);
+  }
+  return groups;
 }
 
 function parseOptions(check: Checker, value: unknown): HubOptions {

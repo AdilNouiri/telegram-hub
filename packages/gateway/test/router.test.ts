@@ -14,7 +14,7 @@ function bot(routes: unknown[], extra: Record<string, unknown> = {}): BotConfig 
   return config.bots.get("b")!;
 }
 
-const none: RouteLookups = { textPromptFor: () => undefined, senderOf: () => undefined };
+const none: RouteLookups = { textPromptFor: () => undefined, senderOf: () => undefined, groupChat: () => undefined };
 
 function target(decision: ReturnType<typeof route>): string {
   if (decision.action === "deliver") return decision.apps.join(",");
@@ -67,6 +67,7 @@ describe("router", () => {
     const lookups: RouteLookups = {
       textPromptFor: (_chat, messageId) => (messageId === 10 ? "p1" : undefined),
       senderOf: (_chat, messageId) => (messageId === 20 ? "c" : undefined),
+      groupChat: () => undefined,
     };
     assert.equal(target(route(b, callbackUpdate("h:abc:1:0"), lookups)), "prompt-press");
     assert.equal(target(route(b, messageUpdate("Bob", { replyTo: 10 }), lookups)), "prompt-reply");
@@ -82,6 +83,20 @@ describe("router", () => {
     assert.equal(target(route(b, messageUpdate("hi", { chatId: GROUP, userId: MEMBER }), none)), "a");
     assert.equal(target(route(b, messageUpdate("hi", { chatId: GROUP, userId: OWNER }), none)), "a");
     assert.equal(target(route(b, callbackUpdate("h:abc:1:0", { chatId: STRANGER, userId: STRANGER }), none)), "drop:unauthorized");
+  });
+
+  it("routes by group key to the chat the lookups resolve for the group", () => {
+    const app = (name: string) => ({ keyEnv: "OPS_APP_KEY", bots: ["b"], deliveryUrl: `http://app.test/${name}`, signingSecretEnv: "OPS_SIGNING_SECRET" });
+    const config = parseConfig(
+      { bots: { b: { tokenEnv: "OPS_BOT_TOKEN", routes: [{ group: ["client", "venture"], app: "a" }, { app: "b" }] } }, apps: { a: app("a"), b: app("b") }, groups: { client: {}, venture: {} } },
+      ENV,
+    );
+    const b = config.bots.get("b")!;
+    const known: RouteLookups = { ...none, groupChat: (key) => (key === "venture" ? GROUP : undefined) };
+    assert.equal(target(route(b, messageUpdate("hi", { chatId: GROUP }), known)), "a");
+    assert.equal(target(route(b, memberUpdate(GROUP, "member"), known)), "a");
+    assert.equal(target(route(b, messageUpdate("hi", { chatId: MEMBER }), known)), "b");
+    assert.equal(target(route(b, messageUpdate("hi", { chatId: GROUP }), none)), "b", "a group whose chat is not known matches no chat");
   });
 
   it("drops instead of falling through when a matching route's access fails", () => {

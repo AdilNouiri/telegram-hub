@@ -132,6 +132,31 @@ describe("client", () => {
   });
 });
 
+describe("client group targets", () => {
+  it("sends a group key instead of chat_id, for messages, files, edits, deletions and prompts", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fakeFetch = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      return Response.json({ ok: true, result: { message_id: 1, chat: { id: -100, type: "supergroup" }, date: 0 } });
+    }) as typeof fetch;
+    const hub = createTelegramHub({ url: "http://hub.test", appKey: "thk_x", bot: "ops", fetch: fakeFetch });
+    await hub.send({ group: "client", text: "hi" });
+    await hub.sendDocument({ group: "client", file: "https://example.com/a.pdf" });
+    await hub.edit({ group: "client", messageId: 1, text: "edited" });
+    await hub.deleteMessage({ group: "client", messageId: 1 });
+    await hub.ask({ group: "client", text: "Ok?", options: ["Yes"] });
+    assert.deepEqual(bodies, [
+      { group: "client", text: "hi" },
+      { group: "client", document: "https://example.com/a.pdf" },
+      { group: "client", message_id: 1, text: "edited" },
+      { group: "client", message_id: 1 },
+      { group: "client", text: "Ok?", options: [{ label: "Yes" }], mode: "once" },
+    ]);
+    // @ts-expect-error a call names a chat id or a group, not both
+    void (() => hub.send({ chatId: -100, group: "client", text: "hi" }));
+  });
+});
+
 describe("formatting helpers", () => {
   it("escapes HTML and MarkdownV2 special characters in one pass", () => {
     assert.equal(escapeHtml(`<b>"A&B"</b>`), "&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;");

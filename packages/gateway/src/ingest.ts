@@ -1,6 +1,7 @@
 import type { TgUpdate } from "@telegram-hub/sdk";
 import type { HubContext } from "./context.ts";
 import { buildEvent } from "./events.ts";
+import { groupChatId, linkGroup, trackMembership } from "./groups.ts";
 import { answerCallback, handlePromptPress, handlePromptReply, UI_TEXT, type Effect } from "./prompts.ts";
 import { route, type RouteLookups } from "./router.ts";
 
@@ -14,6 +15,9 @@ function lookups(ctx: HubContext, botName: string): RouteLookups {
       const app = ctx.store.senderOf(botName, chatId, messageId);
       const config = app ? ctx.config.apps.get(app) : undefined;
       return config?.deliveryUrl && config.bots.includes(botName) ? app : undefined;
+    },
+    groupChat(group) {
+      return groupChatId(ctx, group);
     },
   };
 }
@@ -40,6 +44,8 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
         ctx.metrics.updatesDuplicate++;
         return [];
       }
+      trackMembership(ctx, botName, update);
+      if (linkGroup(ctx, botName, update, bot.username, now)) return [];
       const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
       switch (decision.action) {
         case "drop": {

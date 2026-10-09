@@ -2,7 +2,7 @@ import { verifyAndParse, type HeadersLike } from "./receiver.ts";
 import type {
   BroadcastRequest,
   BroadcastResult,
-  ChatId,
+  ChatTarget,
   ClosePromptRequest,
   CreatePromptRequest,
   HubEvent,
@@ -43,23 +43,19 @@ export interface CommonSendOptions {
   extra?: Record<string, unknown>;
 }
 
-export interface SendMessageParams extends CommonSendOptions {
-  chatId: ChatId;
-  text: string;
-}
+export type SendMessageParams = CommonSendOptions & ChatTarget & { text: string };
 
-export interface EditMessageParams extends Omit<CommonSendOptions, "threadId" | "replyToMessageId" | "silent"> {
-  chatId: ChatId;
-  messageId: number;
-  text: string;
-}
+export type EditMessageParams = Omit<CommonSendOptions, "threadId" | "replyToMessageId" | "silent"> & ChatTarget & { messageId: number; text: string };
 
-export interface SendFileParams extends CommonSendOptions {
-  chatId: ChatId;
-  /** HTTPS URL or a Telegram file_id. */
-  file: string;
-  caption?: string;
-}
+export type SendFileParams = CommonSendOptions &
+  ChatTarget & {
+    /** HTTPS URL or a Telegram file_id. */
+    file: string;
+    caption?: string;
+  };
+
+// Omit on each member of a union: a plain Omit would merge the chatId and group choices into one object type.
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export interface TelegramHubOptions {
   /** Base URL of the gateway, e.g. https://hub.example.com */
@@ -100,6 +96,11 @@ function buildMarkup(options: CommonSendOptions): Record<string, unknown> {
       ),
     },
   };
+}
+
+/** A group key goes to the hub as `group`, which the hub replaces by the group's chat_id. */
+function chatParams(target: ChatTarget): Record<string, unknown> {
+  return target.group === undefined ? { chat_id: target.chatId } : { group: target.group };
 }
 
 function commonParams(options: CommonSendOptions): Record<string, unknown> {
@@ -163,7 +164,7 @@ export function createTelegramHub(options: TelegramHubOptions) {
     return call<TgMessage>(
       method,
       {
-        chat_id: params.chatId,
+        ...chatParams(params),
         [field]: params.file,
         ...(params.caption === undefined ? {} : { caption: params.caption }),
         ...commonParams(params),
@@ -183,13 +184,13 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     /** Sends a text message. Plain text longer than Telegram's limit is split by the hub; the last part is returned. */
     send(params: SendMessageParams): Promise<TgMessage> {
-      return call<TgMessage>("sendMessage", { chat_id: params.chatId, text: params.text, ...commonParams(params), ...params.extra }, params.bot);
+      return call<TgMessage>("sendMessage", { ...chatParams(params), text: params.text, ...commonParams(params), ...params.extra }, params.bot);
     },
 
     edit(params: EditMessageParams): Promise<TgMessage | true> {
       return call<TgMessage | true>(
         "editMessageText",
-        { chat_id: params.chatId, message_id: params.messageId, text: params.text, ...commonParams(params), ...params.extra },
+        { ...chatParams(params), message_id: params.messageId, text: params.text, ...commonParams(params), ...params.extra },
         params.bot,
       );
     },
@@ -215,21 +216,21 @@ export function createTelegramHub(options: TelegramHubOptions) {
       return sendFile("sendDocument", "document", params);
     },
 
-    deleteMessage(params: { chatId: ChatId; messageId: number; bot?: string }): Promise<true> {
-      return call<true>("deleteMessage", { chat_id: params.chatId, message_id: params.messageId }, params.bot);
+    deleteMessage(params: ChatTarget & { messageId: number; bot?: string }): Promise<true> {
+      return call<true>("deleteMessage", { ...chatParams(params), message_id: params.messageId }, params.bot);
     },
 
     /** Generic prompt: buttons or free text, one-shot or persistent. Answers arrive as `answer` events. */
     prompt: createPrompt,
 
     /** One-shot question with buttons; every option is terminal. */
-    ask(params: Omit<CreatePromptRequest, "mode" | "input" | "options"> & { options: (string | PromptOption)[]; bot?: string }) {
+    ask(params: DistributiveOmit<CreatePromptRequest, "mode" | "input" | "options"> & { options: (string | PromptOption)[]; bot?: string }) {
       const options = params.options.map((option) => (typeof option === "string" ? { label: option } : option));
       return createPrompt({ ...params, options, mode: "once" });
     },
 
     /** One-shot free-text question (ForceReply); the user's reply arrives as an `answer` event of kind "text". */
-    askText(params: Omit<CreatePromptRequest, "mode" | "options" | "input"> & { placeholder?: string; bot?: string }) {
+    askText(params: DistributiveOmit<CreatePromptRequest, "mode" | "options" | "input"> & { placeholder?: string; bot?: string }) {
       const { placeholder, ...rest } = params;
       return createPrompt({ ...rest, mode: "once", input: placeholder === undefined ? {} : { placeholder } });
     },

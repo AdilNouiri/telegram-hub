@@ -3,6 +3,7 @@ import type { ServerResponse } from "node:http";
 import type { BroadcastResult, ChatId } from "@telegram-hub/sdk";
 import { HUB_OWNED_METHODS, type BotConfig, type HubConfig } from "./config.ts";
 import { callTelegram, isSendingMethod, type HubContext } from "./context.ts";
+import { requireGroupChat } from "./groups.ts";
 import { HttpError } from "./http.ts";
 import { recordSentMessages } from "./queue.ts";
 import { callbackPrefixesOf } from "./router.ts";
@@ -133,10 +134,19 @@ function splitMessage(params: Record<string, unknown>): Record<string, unknown>[
   });
 }
 
-export async function callMethod(ctx: HubContext, app: string, botName: string, methodName: string, params: Record<string, unknown>) {
+/** Replaces a `group` key by the group's chat as `chat_id`; Telegram itself knows no `group` parameter. */
+function withGroupChat(ctx: HubContext, params: Record<string, unknown>): Record<string, unknown> {
+  if (params.group === undefined) return params;
+  if (params.chat_id !== undefined) throw new HttpError(400, "give either chat_id or group, not both");
+  const { group, ...rest } = params;
+  return { ...rest, chat_id: requireGroupChat(ctx, group) };
+}
+
+export async function callMethod(ctx: HubContext, app: string, botName: string, methodName: string, body: Record<string, unknown>) {
   const method = allowedMethod(ctx.config, methodName);
   if (!method) throw new HttpError(403, `method ${methodName} is not allowed through the hub`);
   const bot = ctx.bots.get(botName)!.config;
+  const params = withGroupChat(ctx, body);
   validateParams(bot, app, method, params);
   const calls = needsSplit(method, params) ? splitMessage(params) : [params];
   const results: unknown[] = [];

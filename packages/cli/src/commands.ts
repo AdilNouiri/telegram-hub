@@ -22,6 +22,11 @@ Admin (needs HUB_URL and HUB_ADMIN_KEY)
   queue [--status dead] [--app name]   list jobs (default: dead letters)
   replay [--id N] [--app name]         put dead jobs back in the queue
   metrics                      counters, queue depth, last errors
+  groups                       declared groups, and the groups and channels each bot is in
+  groups add-link <bot> <group> [--admin rights]
+                               print a single-use link that adds the bot to a group and links it to <group>;
+                               rights joined with +, e.g. delete_messages+pin_messages
+  groups leave <bot> <group>   make the bot leave the group's chat
 
 App (needs HUB_URL and HUB_APP_KEY)
   send <bot> <chatId> <text>   send a test message`;
@@ -122,6 +127,9 @@ export async function run(args: string[], io: Io): Promise<number> {
         for (const app of config.apps.values()) {
           print(`  app ${app.name}: bots [${app.bots.join(", ")}], ${app.deliveryUrl ? `events to ${app.deliveryUrl}` : "send-only"}`);
         }
+        for (const group of config.groups.values()) {
+          print(`  group ${group.key}: ${group.chatId === undefined ? "chat id not set" : `chat ${group.chatId}`}, bots [${group.bots.join(", ")}]`);
+        }
         return 0;
       } catch (error) {
         if (error instanceof ConfigError) {
@@ -162,6 +170,25 @@ export async function run(args: string[], io: Io): Promise<number> {
     case "metrics":
       print(await admin(io, "GET", "/admin/metrics"));
       return 0;
+    case "groups": {
+      const [action, bot, group] = rest;
+      if (action === undefined) {
+        print(await admin(io, "GET", "/admin/groups"));
+        return 0;
+      }
+      if ((action !== "add-link" && action !== "leave") || !bot || !group) {
+        throw new UsageError("usage: tg-hub groups [add-link <bot> <group> [--admin <rights>] | leave <bot> <group>]");
+      }
+      const path = `/admin/bots/${encodeURIComponent(bot)}/groups/${encodeURIComponent(group)}`;
+      if (action === "leave") {
+        print(await admin(io, "POST", `${path}/leave`));
+        return 0;
+      }
+      const rights = flag(rest, "--admin");
+      const link = (await admin(io, "POST", `${path}/link`, rights ? { admin: rights.split("+").filter(Boolean) } : {})) as { url: string; expiresAt: string };
+      print(`Open this link in Telegram and pick the group (it works once, until ${link.expiresAt}):\n  ${link.url}`);
+      return 0;
+    }
     case "send": {
       const [bot, chatId, ...words] = rest;
       if (!bot || !chatId || words.length === 0) throw new UsageError("usage: tg-hub send <bot> <chatId> <text>");

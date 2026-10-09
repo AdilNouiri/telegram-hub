@@ -46,6 +46,20 @@ export interface StoredOption extends PromptOption {
   value: string;
 }
 
+/** The last membership state of a bot in a group, supergroup or channel. */
+export interface BotChatRow {
+  bot: string;
+  chat_id: number;
+  type: string;
+  title: string | null;
+  /** ChatMember status: creator, administrator, member, restricted, left or kicked. */
+  status: string;
+  /** JSON list of the administrator rights the bot holds, when it is an administrator. */
+  rights: string | null;
+  /** Telegram's date of the change, in milliseconds. */
+  changed_at: number;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seen (
   bot TEXT NOT NULL,
@@ -102,6 +116,27 @@ CREATE TABLE IF NOT EXISTS sent (
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_chats (
+  bot TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT,
+  status TEXT NOT NULL,
+  rights TEXT,
+  changed_at INTEGER NOT NULL,
+  PRIMARY KEY (bot, chat_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS group_link_tokens (
+  token TEXT PRIMARY KEY,
+  group_key TEXT NOT NULL,
+  bot TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_chats (
+  group_key TEXT PRIMARY KEY,
+  chat_id INTEGER NOT NULL,
+  linked_at INTEGER NOT NULL
 );
 `;
 
@@ -304,6 +339,77 @@ export class Store {
     return this.get<{ app: string }>("SELECT app FROM sent WHERE bot = ? AND chat_id = ? AND message_id = ?", bot, chatId, messageId)?.app;
   }
 
+  // -- chats the bots are in -------------------------------------------------
+
+  /** Records a membership change, unless a later change of the same bot in the same chat is already recorded. */
+  recordBotChat(row: BotChatRow): void {
+    this.run(
+      `INSERT INTO bot_chats (bot, chat_id, type, title, status, rights, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (bot, chat_id) DO UPDATE SET
+         type = excluded.type, title = COALESCE(excluded.title, bot_chats.title), status = excluded.status,
+         rights = excluded.rights, changed_at = excluded.changed_at
+       WHERE excluded.changed_at >= bot_chats.changed_at`,
+      row.bot,
+      row.chat_id,
+      row.type,
+      row.title,
+      row.status,
+      row.rights,
+      row.changed_at,
+    );
+  }
+
+  /**
+   * Records that the bot is in the chat: a new chat becomes `member`, and so does an older `left` or
+   * `kicked` status. A recorded present status (member, administrator...) is kept with its rights.
+   */
+  recordBotPresent(row: Pick<BotChatRow, "bot" | "chat_id" | "type" | "title" | "changed_at">): void {
+    this.run(
+      `INSERT INTO bot_chats (bot, chat_id, type, title, status, rights, changed_at) VALUES (?, ?, ?, ?, 'member', NULL, ?)
+       ON CONFLICT (bot, chat_id) DO UPDATE SET
+         type = excluded.type, title = COALESCE(excluded.title, bot_chats.title), status = 'member', rights = NULL, changed_at = excluded.changed_at
+       WHERE bot_chats.status IN ('left', 'kicked') AND excluded.changed_at >= bot_chats.changed_at`,
+      row.bot,
+      row.chat_id,
+      row.type,
+      row.title,
+      row.changed_at,
+    );
+  }
+
+  /** Marks the bot as gone from the chat after a successful leaveChat, whatever the dates say. */
+  markBotLeft(bot: string, chatId: number, now: number): void {
+    this.run("UPDATE bot_chats SET status = 'left', rights = NULL, changed_at = MAX(changed_at, ?) WHERE bot = ? AND chat_id = ?", now, bot, chatId);
+  }
+
+  botChats(): BotChatRow[] {
+    return this.all<BotChatRow>("SELECT * FROM bot_chats ORDER BY bot, chat_id");
+  }
+
+  // -- group links ----------------------------------------------------------
+
+  createGroupLinkToken(link: { token: string; group: string; bot: string; expiresAt: number }): void {
+    this.run("INSERT INTO group_link_tokens (token, group_key, bot, expires_at) VALUES (?, ?, ?, ?)", link.token, link.group, link.bot, link.expiresAt);
+  }
+
+  /** Removes and returns the token if it was issued for `bot`, so a token links at most once. */
+  takeGroupLinkToken(token: string, bot: string): { group_key: string; expires_at: number } | undefined {
+    return this.get("DELETE FROM group_link_tokens WHERE token = ? AND bot = ? RETURNING group_key, expires_at", token, bot);
+  }
+
+  linkGroupChat(group: string, chatId: number, now: number): void {
+    this.run(
+      "INSERT INTO group_chats (group_key, chat_id, linked_at) VALUES (?, ?, ?) ON CONFLICT (group_key) DO UPDATE SET chat_id = excluded.chat_id, linked_at = excluded.linked_at",
+      group,
+      chatId,
+      now,
+    );
+  }
+
+  linkedGroupChat(group: string): number | undefined {
+    return this.get<{ chat_id: number }>("SELECT chat_id FROM group_chats WHERE group_key = ?", group)?.chat_id;
+  }
+
   // -- misc -----------------------------------------------------------------
 
   getValue(key: string): string | undefined {
@@ -314,13 +420,14 @@ export class Store {
     this.run("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value);
   }
 
-  /** Deletes history older than `before`: seen keys, finished jobs, sent-message records and closed prompts. */
+  /** Deletes history older than `before`: seen keys, finished jobs, sent-message records, closed prompts and expired group links. */
   prune(before: number): void {
     this.transaction(() => {
       this.run("DELETE FROM seen WHERE at < ?", before);
       this.run("DELETE FROM jobs WHERE status IN ('done', 'failed') AND updated_at < ?", before);
       this.run("DELETE FROM sent WHERE at < ?", before);
       this.run("DELETE FROM prompts WHERE status != 'open' AND expires_at < ?", before);
+      this.run("DELETE FROM group_link_tokens WHERE expires_at < ?", before);
     });
   }
 }

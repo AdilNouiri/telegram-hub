@@ -32,6 +32,10 @@ const hub = createTelegramHub({
 | `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
 | `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
+Every method that takes `chatId` takes `group` instead, the key of a
+[named group](configuration.md#named-groups): `hub.send({ group: "client", text: "Deployed" })`
+(see [Sending to a named group](#sending-to-a-named-group)).
+
 `buttons` is a shortcut for an inline keyboard: `[[{ text: "Approve", data: "rv:ok:42" }, { text: "Docs", url: "https://…" }]]`.
 `replyMarkup` accepts an inline keyboard, a reply keyboard (`keyboard`), `remove_keyboard` or `force_reply` as is.
 
@@ -213,6 +217,24 @@ Codes: 400 invalid request (empty text, `callback_data` outside the prefix or lo
 closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable. Errors from
 Telegram are returned with their code and description.
 
+### Sending to a named group
+
+A Bot API call (`POST /v1/bots/<bot>/<method>`) or a prompt (`POST /v1/bots/<bot>/prompts`) can
+name a group declared in the configuration instead of a chat: `"group": "client"` in place of
+`"chat_id"` (or of `"chatId"` for a prompt).
+
+```bash
+curl -X POST https://hub.example.com/v1/bots/ops/sendMessage \
+  -H "authorization: Bearer $HUB_APP_KEY" -H "content-type: application/json" \
+  -d '{ "group": "client", "text": "Deployed" }'
+```
+
+The hub replaces the key by the group's chat id (the configured `chatId`, otherwise the chat
+linked with `tg-hub groups add-link`), then applies the same checks as for a `chat_id`: the app
+must be allowed to use the bot, and the chat must be in the bot's `access.chats` when it has one.
+Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
+group's chat is not known. `broadcast` takes chat ids only.
+
 ### Administration
 
 `Authorization: Bearer $HUB_ADMIN_KEY`.
@@ -227,6 +249,37 @@ Telegram are returned with their code and description.
 | `POST /admin/bots/<bot>/commands` | publish the described commands (`setMyCommands`) |
 | `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs by state (`pending`, `done`, `failed`, `dead`); content only with `payload=true` |
 | `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
+| `GET /admin/groups` | the declared groups with the state of their bots, and the groups and channels each bot is in (see below) |
+| `POST /admin/bots/<bot>/groups/<group>/link` | `{ "admin": ["delete_messages", "pin_messages"] }` (optional): a single-use `startgroup` link that adds the bot to a group and links it to `<group>`; answers `{ url, expiresAt }` |
+| `POST /admin/bots/<bot>/groups/<group>/leave` | the bot leaves the group's chat (`leaveChat`); 409 while the group's chat is not known |
 
 The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
-`tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`.
+`tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`,
+`tg-hub groups`, `tg-hub groups add-link ops client --admin delete_messages+pin_messages`,
+`tg-hub groups leave ops client`. How links work: [configuration.md](configuration.md#adding-a-bot-to-a-group-and-learning-its-chat-id).
+
+`GET /admin/groups` answers:
+
+```json
+{
+  "groups": [
+    {
+      "key": "client", "title": "Client", "chatId": -1001234567890, "chatIdSource": "config",
+      "bots": [{ "bot": "ops", "expected": true, "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z" }]
+    },
+    { "key": "venture", "chatId": null, "chatIdSource": null, "bots": [{ "bot": "ops", "expected": true, "status": "unknown" }] }
+  ],
+  "chats": {
+    "ops": [
+      { "chatId": -1001234567890, "title": "Client", "type": "supergroup", "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z", "group": "client" }
+    ]
+  }
+}
+```
+
+`status` is the bot's last [ChatMember](https://core.telegram.org/bots/api#chatmember) status
+(`administrator`, `member`, `restricted`, `left`, `kicked`), or `unknown` when the hub has not
+seen the bot join that group. `rights` lists the `can_*` fields (and `is_anonymous`) that are
+true while the bot is an administrator. `expected` says whether the group's `bots` lists the bot.
+`chatIdSource` is `config`, `link` (learnt from an `add-link` link) or `null` while the chat is
+not known; `linkedChatId` appears when a link points elsewhere than the configured `chatId`.
