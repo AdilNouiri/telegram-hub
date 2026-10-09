@@ -42,6 +42,29 @@ describe("tg-hub", () => {
     assert.match(failed.lines.join("\n"), /bots: must be an object with at least one bot/);
   });
 
+  it("groups add-link sends the requested rights and prints the link; groups leave calls the hub", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return Response.json({ ok: true, result: { url: "https://t.me/notify_bot?startgroup=hg_x&admin=delete_messages+pin_messages", expiresAt: "2026-10-10T00:00:00.000Z" } });
+    }) as typeof fetch;
+    const session = io({ HUB_URL: "http://hub.test/", HUB_ADMIN_KEY: "admin-key" });
+    const withFetch = { ...session.io, fetch: fakeFetch };
+
+    assert.equal(await run(["groups", "add-link", "notify", "client", "--admin", "delete_messages+pin_messages"], withFetch), 0);
+    assert.equal(requests[0]!.url, "http://hub.test/admin/bots/notify/groups/client/link");
+    assert.equal(requests[0]!.init.method, "POST");
+    assert.deepEqual(JSON.parse(requests[0]!.init.body as string), { admin: ["delete_messages", "pin_messages"] });
+    assert.match(session.lines.join("\n"), /https:\/\/t\.me\/notify_bot\?startgroup=hg_x&admin=delete_messages\+pin_messages/);
+
+    assert.equal(await run(["groups", "leave", "notify", "client"], withFetch), 0);
+    assert.equal(requests[1]!.url, "http://hub.test/admin/bots/notify/groups/client/leave");
+    assert.equal(requests[1]!.init.method, "POST");
+
+    await assert.rejects(run(["groups", "add-link", "notify"], withFetch), UsageError);
+    await assert.rejects(run(["groups", "rename", "notify", "client"], withFetch), UsageError);
+  });
+
   it("admin commands need HUB_URL and HUB_ADMIN_KEY", async () => {
     await assert.rejects(run(["metrics"], io().io), UsageError);
     await assert.rejects(run(["frobnicate"], io().io), /unknown command/);

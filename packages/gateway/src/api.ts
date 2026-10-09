@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { TgUpdate } from "@telegram-hub/sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { RateLimitedError, type HubContext } from "./context.ts";
-import { groupsStatus } from "./groups.ts";
+import { createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
 import { bearerToken, HttpError, readBody, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
 import { broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
@@ -109,7 +109,7 @@ const JOB_STATUSES = new Set<JobStatus>(["pending", "done", "failed", "dead"]);
 async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMessage, res: ServerResponse, url: URL, parts: string[]): Promise<void> {
   authenticateAdmin(ctx, req);
   const method = req.method ?? "GET";
-  const [, resource, id, action] = parts;
+  const [, resource, id, action, group, groupAction] = parts;
   if (resource === "metrics" && method === "GET") return sendJson(res, 200, { ok: true, result: admin.metrics() });
   if (resource === "groups" && !id && method === "GET") return sendJson(res, 200, { ok: true, result: groupsStatus(ctx) });
   if (resource === "bots" && !id && method === "GET") return sendJson(res, 200, { ok: true, result: await admin.botsStatus() });
@@ -120,6 +120,10 @@ async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMe
       return sendJson(res, 200, { ok: true, result: await admin.deleteWebhook(id, url.searchParams.get("drop_pending_updates") === "true") });
     }
     if (action === "commands" && method === "POST") return sendJson(res, 200, { ok: true, result: await admin.syncCommands(id) });
+    if (action === "groups" && group && method === "POST" && parts.length === 6) {
+      if (groupAction === "link") return sendJson(res, 200, { ok: true, result: await createGroupLink(ctx, id, group, (await readJsonObject(req)).admin) });
+      if (groupAction === "leave") return sendJson(res, 200, { ok: true, result: await leaveGroup(ctx, id, group) });
+    }
   }
   if (resource === "jobs" && !id && method === "GET") {
     const status = (url.searchParams.get("status") ?? "dead") as JobStatus;

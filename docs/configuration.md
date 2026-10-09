@@ -116,7 +116,9 @@ So put specific routes before general ones, and the catch-all route
 (`{ "app": "…" }`) last.
 
 Before these rules, the hub records the bot's own membership changes (see
-[Named groups](#named-groups)). Recording them does not change where the update goes.
+[Named groups](#named-groups)). Recording them does not change where the update goes. A
+`/start@bot <token>` in a group whose token comes from `tg-hub groups add-link` links the group
+and reaches no app, whatever the access lists say.
 
 ### Access control
 
@@ -156,6 +158,38 @@ that the hub has not seen join a group since it started recording shows the stat
 
 Declaring a group gives no access to it: when a bot has `access.chats`, the group's chat id must
 be in that list for the bot to receive its updates or send to it.
+
+### Adding a bot to a group and learning its chat id
+
+The Bot API cannot create a group or add a bot to one; a person does it in Telegram. The hub
+makes that one tap:
+
+```bash
+tg-hub groups add-link client_bot client --admin delete_messages+pin_messages
+```
+
+prints a link `https://t.me/<bot username>?startgroup=<token>&admin=delete_messages+pin_messages`.
+Opening it in Telegram lets you pick a group, adds the bot to it (as an administrator with those
+rights when `--admin` is given), and Telegram then sends `/start@<bot username> <token>` in that
+group. When the hub receives it, it links the group key to that chat: from then on, the group's
+chat id is known even without `chatId` in the configuration. The token is random, works once and
+expires after 24 hours. The `admin` values are the ones Telegram documents for bot links:
+`change_info`, `post_messages`, `edit_messages`, `delete_messages`, `restrict_members`,
+`invite_users`, `pin_messages`, `manage_topics`, `promote_members`, `manage_video_chats`,
+`anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`,
+`manage_direct_messages`, `manage_tags` (https://core.telegram.org/api/links#bot-links).
+
+- A configured `chatId` always wins over a linked chat. `tg-hub groups` shows where the chat id
+  comes from (`chatIdSource`: `config` or `link`), and `linkedChatId` when a link points
+  elsewhere than the configured chat.
+- The link lives in the hub's database. Copy the chat id into `chatId` (and into the bot's
+  `access.chats` when it has one) to keep it across a database loss and to make it visible in
+  the configuration.
+- `tg-hub groups leave <bot> <group>` makes the bot leave the group's chat (`leaveChat`). Removing
+  a bot as a person, creating or deleting a group are done in Telegram itself.
+- When Telegram turns a basic group into a supergroup (for example when topics are enabled), the
+  chat id changes (`migrate_to_chat_id`). The hub does not follow that change: update `chatId`, or
+  link the group again with a new `add-link`.
 
 ## Environment variables
 

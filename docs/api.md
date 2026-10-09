@@ -228,10 +228,13 @@ Telegram are returned with their code and description.
 | `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs by state (`pending`, `done`, `failed`, `dead`); content only with `payload=true` |
 | `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
 | `GET /admin/groups` | the declared groups with the state of their bots, and the groups and channels each bot is in (see below) |
+| `POST /admin/bots/<bot>/groups/<group>/link` | `{ "admin": ["delete_messages", "pin_messages"] }` (optional): a single-use `startgroup` link that adds the bot to a group and links it to `<group>`; answers `{ url, expiresAt }` |
+| `POST /admin/bots/<bot>/groups/<group>/leave` | the bot leaves the group's chat (`leaveChat`); 409 while the group's chat is not known |
 
 The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
 `tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`,
-`tg-hub groups`.
+`tg-hub groups`, `tg-hub groups add-link ops client --admin delete_messages+pin_messages`,
+`tg-hub groups leave ops client`. How links work: [configuration.md](configuration.md#adding-a-bot-to-a-group-and-learning-its-chat-id).
 
 `GET /admin/groups` answers:
 
@@ -256,3 +259,5 @@ The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
 (`administrator`, `member`, `restricted`, `left`, `kicked`), or `unknown` when the hub has not
 seen the bot join that group. `rights` lists the `can_*` fields (and `is_anonymous`) that are
 true while the bot is an administrator. `expected` says whether the group's `bots` lists the bot.
+`chatIdSource` is `config`, `link` (learnt from an `add-link` link) or `null` while the chat is
+not known; `linkedChatId` appears when a link points elsewhere than the configured `chatId`.

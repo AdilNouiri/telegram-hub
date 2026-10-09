@@ -75,6 +75,18 @@ still marked as seen, the error is logged and exposed as the bot's last error
 in `/admin/metrics`, and the webhook answers 200: Telegram does not resend it in a loop and the
 bot's queue keeps moving. Only a storage failure leaves the update unacknowledged.
 
+### Named groups
+
+A group key (`client`) stands for a chat id. The Bot API can neither create a group nor add a
+bot to one: a person does that in Telegram. So the hub learns which chats each bot is in from
+the `my_chat_member` updates, and learns which chat a group key means from a token: `tg-hub
+groups add-link` issues a `startgroup` link that carries it, and Telegram sends
+`/start@bot <token>` in the group the person picked. Both happen before the access checks,
+because a new group is in no access list yet. The token is what authorizes the link: 128 random
+bits, single use, valid 24 hours, issued only through the admin API. A link gives no access to
+the chat (the bot's access lists still apply), and a configured `chatId` wins over a link, so the
+configuration stays the authority.
+
 ### Signed events
 
 HMAC-SHA256 over `"<timestamp>.<body>"` with one secret per app, header `v1=<hex>`; the version
@@ -153,6 +165,12 @@ Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 Augu
 | rate limits | ~1 message/s per chat (short bursts tolerated), 20 messages/min per group, ~30 messages/s when broadcasting (more with paid broadcasts) | https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this |
 | escaping | MarkdownV2: `_*[]()~\`>#+-=\|{}.!`; HTML: `<`, `>`, `&`, named entities `&lt; &gt; &amp; &quot;` | https://core.telegram.org/bots/api#formatting-options |
 | member statuses | `creator`, `administrator`, `member`, `restricted`, `left`, `kicked` | https://core.telegram.org/bots/api#chatmember |
+| groups (checked on 2026-10-09) | no Bot API method creates a group, supergroup or channel, or adds a user or a bot to a chat; a bot can leave a chat, and ban or unban members as an administrator | https://core.telegram.org/bots/api |
+| `leaveChat` | the bot leaves a group, supergroup or channel given by `chat_id` | https://core.telegram.org/bots/api#leavechat |
+| `my_chat_member` | the bot's own status changed in a chat; in private chats only when the user blocks or unblocks the bot | https://core.telegram.org/bots/api#update |
+| administrator rights | the `can_*` fields and `is_anonymous` of `ChatMemberAdministrator`; `can_be_edited` says whether the bot may edit that member | https://core.telegram.org/bots/api#chatmemberadministrator |
+| group bot link | `t.me/<bot>?startgroup=<parameter>&admin=<rights>`: parameter up to 64 base64url characters, rights joined with `+` (`change_info`, `post_messages`, `edit_messages`, `delete_messages`, `restrict_members`, `invite_users`, `pin_messages`, `manage_topics`, `promote_members`, `manage_video_chats`, `anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`, `manage_direct_messages`, `manage_tags`); with `admin`, rights the bot already holds are kept and the new ones added | https://core.telegram.org/api/links#bot-links |
+| group `/start` | after a `startgroup` link, the group's update contains `/start@<bot> <parameter>` | https://core.telegram.org/bots/features#deep-linking |
 
 ### Unverified
 

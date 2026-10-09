@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 import type { TgUpdate } from "@telegram-hub/sdk";
-import { ADMIN_KEY, baseConfig, GROUP, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
+import { ADMIN_KEY, baseConfig, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 
-/** A supergroup that is in no access list of the bot. */
+/** Supergroups that are in no access list of the bot. */
 const VENTURE_CHAT = -1003;
+const LINKED_CHAT = -1004;
+const OTHER_CHAT = -1005;
 let nextUpdateId = 50_000;
 
 function botMemberUpdate(chat: { id: number; type: string; title?: string }, status: string, options: { date?: number; rights?: Record<string, boolean> } = {}): TgUpdate {
@@ -30,7 +32,7 @@ describe("named groups", () => {
     app = await startFakeApp();
     hub = await startHub(
       telegram,
-      baseConfig(app.url, { groups: { client: { chatId: GROUP, title: "Client", bots: ["ops"] }, venture: { bots: ["ops"] } } }),
+      baseConfig(app.url, { groups: { client: { chatId: GROUP, title: "Client", bots: ["ops"] }, venture: { bots: ["ops"] }, spare: {} } }),
     );
   });
   // The fake servers must close even when the hub failed to start, or the test process never exits.
@@ -96,5 +98,71 @@ describe("named groups", () => {
     assert.equal(venture.chatId, null);
     assert.deepEqual(venture.bots, [{ bot: "ops", expected: true, status: "unknown" }]);
     assert.equal(((result.chats.ops as Record<string, unknown>[]).find((chat) => chat.chatId === GROUP))?.group, "client");
+  });
+
+  async function addLink(bot: string, group: string, body: unknown = {}) {
+    return running().api("POST", `/admin/bots/${bot}/groups/${group}/link`, body, ADMIN_KEY);
+  }
+
+  function tokenOf(url: string): string {
+    const match = /^https:\/\/t\.me\/hub_test_bot\?startgroup=(hg_[A-Za-z0-9_-]{22})(&admin=[a-z_+]+)?$/.exec(url);
+    assert.ok(match, url);
+    return match[1]!;
+  }
+
+  it("add-link gives a single-use startgroup link whose /start links the group to its chat", async () => {
+    const created = await addLink("ops", "venture", { admin: ["delete_messages", "pin_messages"] });
+    assert.equal(created.status, 200);
+    assert.match(created.body.result.url, /&admin=delete_messages\+pin_messages$/);
+    const token = tokenOf(created.body.result.url);
+
+    await deliver(messageUpdate(`/start@hub_test_bot ${token}`, { chatId: LINKED_CHAT }));
+    let result = await groups();
+    const venture = result.groups.find((group: { key: string }) => group.key === "venture");
+    assert.equal(venture.chatId, LINKED_CHAT);
+    assert.equal(venture.chatIdSource, "link");
+    assert.equal(venture.bots.find((bot: { bot: string }) => bot.bot === "ops").status, "member", "the /start shows the bot is in the chat");
+
+    await deliver(messageUpdate(`/start@hub_test_bot ${token}`, { chatId: OTHER_CHAT }));
+    result = await groups();
+    assert.equal(result.groups.find((group: { key: string }) => group.key === "venture").chatId, LINKED_CHAT, "a used token links nothing");
+    assert.ok(running().logs.some((line) => line.includes("group link refused")));
+  });
+
+  it("a link /start reaches no app, and a configured chat id wins over a linked chat", async () => {
+    await deliver(messageUpdate(`/start@hub_test_bot ${tokenOf((await addLink("ops", "client")).body.result.url)}`, { chatId: GROUP }));
+    assert.equal(app.received.length, 0, "without the link, the catch-all route would deliver this /start as a command");
+
+    await deliver(messageUpdate(`/start@hub_test_bot ${tokenOf((await addLink("ops", "client")).body.result.url)}`, { chatId: OTHER_CHAT }));
+    const client = (await groups()).groups.find((group: { key: string }) => group.key === "client");
+    assert.equal(client.chatId, GROUP);
+    assert.equal(client.chatIdSource, "config");
+    assert.equal(client.linkedChatId, OTHER_CHAT);
+  });
+
+  it("an expired link token links nothing", async () => {
+    running().hub.ctx.store.createGroupLinkToken({ token: "hg_expired", group: "spare", bot: "ops", expiresAt: Date.now() - 1 });
+    await deliver(messageUpdate("/start@hub_test_bot hg_expired", { chatId: OTHER_CHAT }));
+    assert.equal((await groups()).groups.find((group: { key: string }) => group.key === "spare").chatId, null);
+  });
+
+  it("add-link refuses unknown rights, groups and bots", async () => {
+    const badRight = await addLink("ops", "venture", { admin: ["delete_messages", "fly"] });
+    assert.equal(badRight.status, 400);
+    assert.match(badRight.body.description, /"fly"/);
+    assert.equal((await addLink("ops", "nope")).status, 404);
+    assert.equal((await addLink("nobot", "venture")).status, 404);
+  });
+
+  it("leave makes the bot leave the group's chat", async () => {
+    const left = await running().api("POST", "/admin/bots/ops/groups/client/leave", undefined, ADMIN_KEY);
+    assert.equal(left.status, 200);
+    assert.deepEqual(telegram.callsTo("leaveChat").map((call) => call.params), [{ chat_id: GROUP }]);
+    const client = (await groups()).groups.find((group: { key: string }) => group.key === "client");
+    assert.equal(client.bots.find((bot: { bot: string }) => bot.bot === "ops").status, "left");
+
+    const unknownChat = await running().api("POST", "/admin/bots/ops/groups/spare/leave", undefined, ADMIN_KEY);
+    assert.equal(unknownChat.status, 409);
+    assert.equal(telegram.callsTo("leaveChat").length, 1);
   });
 });
