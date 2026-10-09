@@ -8,3 +8,15 @@ on:
 jobs:
   check:
     uses: AdilNouiri/.github/.github/workflows/node-check.yml@main
+
+  # tools/group-admin has its own lockfile so that the root install never pulls its MTProto library.
+  group-admin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm ci --prefix tools/group-admin
+      - run: npm run --prefix tools/group-admin check

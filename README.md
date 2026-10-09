@@ -28,10 +28,14 @@ What the hub takes care of:
   with handling of `429 retry_after`;
 - **named groups**: groups known by a key (`client`, `venture`), to send to
   (`hub.send({ group: "client", text })`) and to route by, and a record of the groups and
-  channels each bot is in, with its status and rights (`tg-hub groups`).
+  channels each bot is in, with its status and rights (`tg-hub groups`);
+- **group administration from your machine** (`tg-group-admin`, a separate tool using your own
+  Telegram account): create and delete groups, add, remove or move bots, and print the
+  configuration lines for the hub.
 
 No runtime dependency outside Node.js: `node:http`, `node:sqlite`, `node:crypto`,
-`fetch`. Configuration is JSON (no YAML dependency).
+`fetch`. Configuration is JSON (no YAML dependency). Only `tg-group-admin`, which runs on your
+machine and is never installed with the hub, has a dependency: its MTProto library.
 
 ## Quick start in 5 minutes (local, long polling)
 
@@ -130,6 +134,7 @@ example: [docs/api.md](docs/api.md).
 | [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
 | [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, rotation of tokens and keys |
+| [docs/group-admin.md](docs/group-admin.md) | `tg-group-admin`: create and delete groups, add, remove and move bots with your own account |
 | [docs/migration.md](docs/migration.md) | migrating an existing bot (notifier, polling command bot, HITL bot, review bot) |
 
 ## Security model

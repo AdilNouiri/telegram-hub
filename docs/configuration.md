@@ -191,8 +191,10 @@ expires after 24 hours. The `admin` values are the ones Telegram documents for b
 - The link lives in the hub's database. Copy the chat id into `chatId` (and into the bot's
   `access.chats` when it has one) to keep it across a database loss and to make it visible in
   the configuration.
-- `tg-hub groups leave <bot> <group>` makes the bot leave the group's chat (`leaveChat`). Removing
-  a bot as a person, creating or deleting a group are done in Telegram itself.
+- `tg-hub groups leave <bot> <group>` makes the bot leave the group's chat (`leaveChat`). Creating
+  or deleting a group, and adding, removing or moving a bot as a person, are done in Telegram, or
+  from your machine with `tg-group-admin`, which uses your own account
+  ([group-admin.md](group-admin.md)).
 - When Telegram turns a basic group into a supergroup (for example when topics are enabled), the
   chat id changes (`migrate_to_chat_id`). The hub does not follow that change: update `chatId`, or
   link the group again with a new `add-link`.

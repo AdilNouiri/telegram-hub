@@ -88,6 +88,24 @@ the chat (the bot's access lists still apply), and a configured `chatId` wins ov
 configuration stays the authority. A send to a group key is resolved to its chat id before the
 outbound checks, so it passes exactly the checks a send to that chat id would.
 
+### Group administration with the user's account
+
+Creating and deleting groups, and adding, removing or moving bots, need a user account, so
+`tools/group-admin` ([group-admin.md](group-admin.md)) does them over MTProto with the person's
+own account. It is kept out of the hub on purpose. Its session gives full access to that
+person's Telegram account, so the session stays on their machine, in a file only they can read,
+and the hub keeps working with bot tokens only. The package has its own lockfile and is not one
+of the npm workspaces. As a result, the root `npm ci` used by the Docker image, the systemd
+install and CI never installs the MTProto library, and `.dockerignore` leaves the folder out of
+the image's build context. A separate CI job installs the tool and runs its own check.
+
+The library is teleproto, pinned at 1.229.0 (published 2026-08-25). It is a maintained TypeScript
+fork of GramJS, and that version depends on JavaScript packages only. The alternatives checked on
+2026-10-09 were GramJS itself (`telegram`), last published on 2025-02-12, and `@mtcute/node`,
+which depends on `better-sqlite3`, a native addon. Later teleproto versions add `cifrante`,
+which uses native code when it can. The tool's logic sits behind a small interface with one
+method per MTProto call, so its tests run against a fake client without the library.
+
 ### Signed events
 
 HMAC-SHA256 over `"<timestamp>.<body>"` with one secret per app, header `v1=<hex>`; the version
@@ -172,6 +190,13 @@ Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 Augu
 | administrator rights | the `can_*` fields and `is_anonymous` of `ChatMemberAdministrator`; `can_be_edited` says whether the bot may edit that member | https://core.telegram.org/bots/api#chatmemberadministrator |
 | group bot link | `t.me/<bot>?startgroup=<parameter>&admin=<rights>`: parameter up to 64 base64url characters, rights joined with `+` (`change_info`, `post_messages`, `edit_messages`, `delete_messages`, `restrict_members`, `invite_users`, `pin_messages`, `manage_topics`, `promote_members`, `manage_video_chats`, `anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`, `manage_direct_messages`, `manage_tags`); with `admin`, rights the bot already holds are kept and the new ones added | https://core.telegram.org/api/links#bot-links |
 | group `/start` | after a `startgroup` link, the group's update contains `/start@<bot> <parameter>` | https://core.telegram.org/bots/features#deep-linking |
+| Bot API chat ids (checked on 2026-10-09) | a basic group is `-(its id)`, from `-999999999999` to `-1`; a supergroup or channel is `-(1000000000000 + its id)`, from `-1997852516352` to `-1000000000001` | https://core.telegram.org/api/bots/ids |
+| `channels.createChannel` | `megagroup` creates a supergroup, `forum` makes it a forum with topics; users only | https://core.telegram.org/method/channels.createChannel |
+| `channels.deleteChannel` | deletes a channel or supergroup; `CHAT_ADMIN_REQUIRED` without the rights, `CHANNEL_TOO_LARGE` above about 1000 members; users only | https://core.telegram.org/method/channels.deleteChannel |
+| `channels.inviteToChannel` | adds users to a channel or supergroup; `USER_BOT`: a bot can only be an administrator in a channel; users only | https://core.telegram.org/method/channels.inviteToChannel |
+| `channels.editAdmin` | sets the `chatAdminRights` of a user in a supergroup or channel | https://core.telegram.org/method/channels.editAdmin, https://core.telegram.org/constructor/chatAdminRights |
+| `channels.editBanned` | bans, unbans or kicks a user; `chatBannedRights.view_messages` set means the user cannot see the group | https://core.telegram.org/method/channels.editBanned, https://core.telegram.org/constructor/chatBannedRights |
+| bot link rights and `chatAdminRights` | `restrict_members` is `ban_users`, `promote_members` is `add_admins`, `manage_video_chats` is `manage_call`, `manage_chat` is `other`, `manage_tags` is `manage_ranks`; the other names are the same | https://core.telegram.org/api/links#bot-links |
 
 ### Unverified
 
@@ -184,3 +209,9 @@ Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 Augu
   specify the unit.
 - **Per-group limit**: applied as a 3 s spacing, which can let 21
   messages through in a sliding window of exactly 60 s.
+- **The MTProto calls of `tg-group-admin`** have not been made against Telegram: the logic is
+  tested against a fake client and the calls are type-checked against teleproto. The steps and
+  the commands that check them are in [group-admin.md](group-admin.md#not-verified-against-telegram).
+  Two points in particular: whether removing a bot that is an administrator needs the demotion the
+  tool does first, and whether a user account resolves an existing group's id once its dialogs are
+  loaded.
