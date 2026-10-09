@@ -20,7 +20,8 @@ COPY --from=build /app/packages/cli/package.json ./packages/cli/package.json
 COPY --from=build /app/packages/cli/dist ./packages/cli/dist
 RUN mkdir -p /data /config && chown node:node /data
 USER node
-VOLUME /data
+# No VOLUME instruction: Railway refuses to build a Dockerfile that declares one. Mount /data
+# at run time instead (docker run -v, or a Railway volume).
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.HUB_PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "packages/gateway/dist/main.js"]
