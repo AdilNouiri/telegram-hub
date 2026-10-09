@@ -227,6 +227,32 @@ Telegram are returned with their code and description.
 | `POST /admin/bots/<bot>/commands` | publish the described commands (`setMyCommands`) |
 | `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs by state (`pending`, `done`, `failed`, `dead`); content only with `payload=true` |
 | `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
+| `GET /admin/groups` | the declared groups with the state of their bots, and the groups and channels each bot is in (see below) |
 
 The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
-`tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`.
+`tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`,
+`tg-hub groups`.
+
+`GET /admin/groups` answers:
+
+```json
+{
+  "groups": [
+    {
+      "key": "client", "title": "Client", "chatId": -1001234567890, "chatIdSource": "config",
+      "bots": [{ "bot": "ops", "expected": true, "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z" }]
+    },
+    { "key": "venture", "chatId": null, "chatIdSource": null, "bots": [{ "bot": "ops", "expected": true, "status": "unknown" }] }
+  ],
+  "chats": {
+    "ops": [
+      { "chatId": -1001234567890, "title": "Client", "type": "supergroup", "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z", "group": "client" }
+    ]
+  }
+}
+```
+
+`status` is the bot's last [ChatMember](https://core.telegram.org/bots/api#chatmember) status
+(`administrator`, `member`, `restricted`, `left`, `kicked`), or `unknown` when the hub has not
+seen the bot join that group. `rights` lists the `can_*` fields (and `is_anonymous`) that are
+true while the bot is an administrator. `expected` says whether the group's `bots` lists the bot.

@@ -1,6 +1,7 @@
 import type { TgUpdate } from "@telegram-hub/sdk";
 import type { HubContext } from "./context.ts";
 import { buildEvent } from "./events.ts";
+import { trackMembership } from "./groups.ts";
 import { answerCallback, handlePromptPress, handlePromptReply, UI_TEXT, type Effect } from "./prompts.ts";
 import { route, type RouteLookups } from "./router.ts";
 
@@ -40,6 +41,7 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
         ctx.metrics.updatesDuplicate++;
         return [];
       }
+      trackMembership(ctx, botName, update);
       const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
       switch (decision.action) {
         case "drop": {

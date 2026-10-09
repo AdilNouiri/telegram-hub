@@ -54,6 +54,13 @@ check only the structure, without the environment variables).
       "signingSecretEnv": "APP_SIGNING_SECRET" // required with deliveryUrl; shared HMAC secret (32+ chars)
     }
   },
+  "groups": {                               // optional: Telegram groups known by a key (see "Named groups")
+    "<group>": {                            // [a-z0-9_-], 32 characters max, like bot names
+      "chatId": -1001234567890,             //   optional: the group's chat id, once known (negative)
+      "title": "Client",                    //   optional: a label for people
+      "bots": ["ops"]                       //   optional: the bots expected in the group
+    }
+  },
   "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
   "options": {                              // everything is optional; default values:
     "maxDeliveryAttempts": 10,              // attempts before a dead letter
@@ -108,6 +115,9 @@ For each update, the first rule that applies wins:
 So put specific routes before general ones, and the catch-all route
 (`{ "app": "…" }`) last.
 
+Before these rules, the hub records the bot's own membership changes (see
+[Named groups](#named-groups)). Recording them does not change where the update goes.
+
 ### Access control
 
 - `access.chats` limits the chat; `access.users` and `access.roles` limit the user
@@ -123,6 +133,29 @@ So put specific routes before general ones, and the catch-all route
 An app that sends its own buttons must prefix `callback_data` with a `callbackPrefix`
 routed to it (`"rv:approve:42"`); the hub refuses the others (400) and data longer than
 64 bytes (a Telegram limit). The prefix `h` is reserved for hub prompts.
+
+## Named groups
+
+`groups` gives a Telegram group a key, such as `client` or `venture`, and lists the bots
+expected in it:
+
+```json
+"groups": {
+  "client": { "chatId": -1001234567890, "title": "Client", "bots": ["client_bot"] },
+  "venture": { "title": "Venture", "bots": ["venture_ops", "venture_alerts"] }
+}
+```
+
+The hub records which groups, supergroups and channels each bot is in, from the
+`my_chat_member` updates Telegram sends when the bot is added, promoted, restricted or removed:
+the chat id, title and type, the bot's status and administrator rights, and the date of the change.
+It records them before any access check, because a group that is being set up is not in any
+access list yet. Private chats are not recorded. `tg-hub groups` (`GET /admin/groups`) shows
+each declared group with the state of its expected bots, and every chat each bot is in. A bot
+that the hub has not seen join a group since it started recording shows the status `unknown`.
+
+Declaring a group gives no access to it: when a bot has `access.chats`, the group's chat id must
+be in that list for the bot to receive its updates or send to it.
 
 ## Environment variables
 

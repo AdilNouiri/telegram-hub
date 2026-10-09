@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { TgUpdate } from "@telegram-hub/sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { RateLimitedError, type HubContext } from "./context.ts";
+import { groupsStatus } from "./groups.ts";
 import { bearerToken, HttpError, readBody, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
 import { broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
@@ -110,6 +111,7 @@ async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMe
   const method = req.method ?? "GET";
   const [, resource, id, action] = parts;
   if (resource === "metrics" && method === "GET") return sendJson(res, 200, { ok: true, result: admin.metrics() });
+  if (resource === "groups" && !id && method === "GET") return sendJson(res, 200, { ok: true, result: groupsStatus(ctx) });
   if (resource === "bots" && !id && method === "GET") return sendJson(res, 200, { ok: true, result: await admin.botsStatus() });
   if (resource === "bots" && id) {
     if (!ctx.bots.has(id)) throw new HttpError(404, `unknown bot ${id}`);

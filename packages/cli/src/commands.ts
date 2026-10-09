@@ -22,6 +22,7 @@ Admin (needs HUB_URL and HUB_ADMIN_KEY)
   queue [--status dead] [--app name]   list jobs (default: dead letters)
   replay [--id N] [--app name]         put dead jobs back in the queue
   metrics                      counters, queue depth, last errors
+  groups                       declared groups, and the groups and channels each bot is in
 
 App (needs HUB_URL and HUB_APP_KEY)
   send <bot> <chatId> <text>   send a test message`;
@@ -122,6 +123,9 @@ export async function run(args: string[], io: Io): Promise<number> {
         for (const app of config.apps.values()) {
           print(`  app ${app.name}: bots [${app.bots.join(", ")}], ${app.deliveryUrl ? `events to ${app.deliveryUrl}` : "send-only"}`);
         }
+        for (const group of config.groups.values()) {
+          print(`  group ${group.key}: ${group.chatId === undefined ? "chat id not set" : `chat ${group.chatId}`}, bots [${group.bots.join(", ")}]`);
+        }
         return 0;
       } catch (error) {
         if (error instanceof ConfigError) {
@@ -161,6 +165,9 @@ export async function run(args: string[], io: Io): Promise<number> {
     }
     case "metrics":
       print(await admin(io, "GET", "/admin/metrics"));
+      return 0;
+    case "groups":
+      print(await admin(io, "GET", "/admin/groups"));
       return 0;
     case "send": {
       const [bot, chatId, ...words] = rest;

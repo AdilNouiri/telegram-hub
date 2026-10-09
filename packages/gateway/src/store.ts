@@ -46,6 +46,20 @@ export interface StoredOption extends PromptOption {
   value: string;
 }
 
+/** The last membership state of a bot in a group, supergroup or channel. */
+export interface BotChatRow {
+  bot: string;
+  chat_id: number;
+  type: string;
+  title: string | null;
+  /** ChatMember status: creator, administrator, member, restricted, left or kicked. */
+  status: string;
+  /** JSON list of the administrator rights the bot holds, when it is an administrator. */
+  rights: string | null;
+  /** Telegram's date of the change, in milliseconds. */
+  changed_at: number;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seen (
   bot TEXT NOT NULL,
@@ -103,6 +117,16 @@ CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_chats (
+  bot TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT,
+  status TEXT NOT NULL,
+  rights TEXT,
+  changed_at INTEGER NOT NULL,
+  PRIMARY KEY (bot, chat_id)
+) WITHOUT ROWID;
 `;
 
 /**
@@ -302,6 +326,30 @@ export class Store {
 
   senderOf(bot: string, chatId: number, messageId: number): string | undefined {
     return this.get<{ app: string }>("SELECT app FROM sent WHERE bot = ? AND chat_id = ? AND message_id = ?", bot, chatId, messageId)?.app;
+  }
+
+  // -- chats the bots are in -------------------------------------------------
+
+  /** Records a membership change, unless a later change of the same bot in the same chat is already recorded. */
+  recordBotChat(row: BotChatRow): void {
+    this.run(
+      `INSERT INTO bot_chats (bot, chat_id, type, title, status, rights, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (bot, chat_id) DO UPDATE SET
+         type = excluded.type, title = COALESCE(excluded.title, bot_chats.title), status = excluded.status,
+         rights = excluded.rights, changed_at = excluded.changed_at
+       WHERE excluded.changed_at >= bot_chats.changed_at`,
+      row.bot,
+      row.chat_id,
+      row.type,
+      row.title,
+      row.status,
+      row.rights,
+      row.changed_at,
+    );
+  }
+
+  botChats(): BotChatRow[] {
+    return this.all<BotChatRow>("SELECT * FROM bot_chats ORDER BY bot, chat_id");
   }
 
   // -- misc -----------------------------------------------------------------

@@ -25,7 +25,9 @@ What the hub takes care of:
   asked the question, editable in several steps, locked after a terminal action
   (a double click does not trigger a billable action twice);
 - **Telegram limits respected** on the hub side (1 msg/s per chat, 20/min per group, ~30/s per bot)
-  with handling of `429 retry_after`.
+  with handling of `429 retry_after`;
+- **named groups**: groups known by a key (`client`, `venture`), and a record of the groups and
+  channels each bot is in, with its status and rights (`tg-hub groups`).
 
 No runtime dependency outside Node.js: `node:http`, `node:sqlite`, `node:crypto`,
 `fetch`. Configuration is JSON (no YAML dependency).
@@ -123,7 +125,7 @@ example: [docs/api.md](docs/api.md).
 
 | Document | Contents |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, environment variables |
+| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups, environment variables |
 | [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
 | [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, rotation of tokens and keys |

@@ -79,6 +79,30 @@ describe("config", () => {
     assert.ok(problems(empty, { A: "1:x" }).some((p) => p.includes("at least one hash")));
   });
 
+  it("accepts named groups and reports their problems with paths", () => {
+    const raw = baseConfig("http://app.test", {
+      groups: { client: { chatId: -1001234567890, title: "Client", bots: ["ops"] }, venture: { bots: ["ops"] } },
+    });
+    const config = parseConfig(raw, ENV);
+    assert.deepEqual(config.groups.get("client"), { key: "client", chatId: -1001234567890, title: "Client", bots: ["ops"] });
+    assert.deepEqual(config.groups.get("venture"), { key: "venture", bots: ["ops"] });
+
+    const bad = baseConfig("http://app.test", {
+      groups: {
+        Client: { bots: ["ops"] },
+        a: { chatId: 42, bots: ["ghost"] },
+        b: { chatId: -100, colour: "red" },
+        c: { chatId: -100 },
+      },
+    });
+    const found = problems(bad);
+    assert.ok(found.some((p) => p.startsWith("groups.Client: group key must match")), found.join("\n"));
+    assert.ok(found.some((p) => p.startsWith("groups.a.chatId: must be a negative integer")));
+    assert.ok(found.some((p) => p === 'groups.a.bots: unknown bot "ghost"'));
+    assert.ok(found.some((p) => p.startsWith("groups.b.colour: unknown key")));
+    assert.ok(found.some((p) => p === 'groups.c.chatId: chat -100 is already the chat of group "b"'));
+  });
+
   it("refuses hub-owned methods in extraMethods and unknown keys", () => {
     const raw = { ...baseConfig("http://app.test"), options: { extraMethods: ["setWebhook"], typo: 1 } };
     const found = problems(raw);
