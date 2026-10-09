@@ -32,6 +32,10 @@ const hub = createTelegramHub({
 | `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
 | `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
+Every method that takes `chatId` takes `group` instead, the key of a
+[named group](configuration.md#named-groups): `hub.send({ group: "client", text: "Deployed" })`
+(see [Sending to a named group](#sending-to-a-named-group)).
+
 `buttons` is a shortcut for an inline keyboard: `[[{ text: "Approve", data: "rv:ok:42" }, { text: "Docs", url: "https://…" }]]`.
 `replyMarkup` accepts an inline keyboard, a reply keyboard (`keyboard`), `remove_keyboard` or `force_reply` as is.
 
@@ -212,6 +216,24 @@ Codes: 400 invalid request (empty text, `callback_data` outside the prefix or lo
 401 missing or wrong key, 403 bot, method or chat not allowed, 404 unknown, 409 prompt already
 closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable. Errors from
 Telegram are returned with their code and description.
+
+### Sending to a named group
+
+A Bot API call (`POST /v1/bots/<bot>/<method>`) or a prompt (`POST /v1/bots/<bot>/prompts`) can
+name a group declared in the configuration instead of a chat: `"group": "client"` in place of
+`"chat_id"` (or of `"chatId"` for a prompt).
+
+```bash
+curl -X POST https://hub.example.com/v1/bots/ops/sendMessage \
+  -H "authorization: Bearer $HUB_APP_KEY" -H "content-type: application/json" \
+  -d '{ "group": "client", "text": "Deployed" }'
+```
+
+The hub replaces the key by the group's chat id (the configured `chatId`, otherwise the chat
+linked with `tg-hub groups add-link`), then applies the same checks as for a `chat_id`: the app
+must be allowed to use the bot, and the chat must be in the bot's `access.chats` when it has one.
+Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
+group's chat is not known. `broadcast` takes chat ids only.
 
 ### Administration
 

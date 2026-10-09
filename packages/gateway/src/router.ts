@@ -9,6 +9,8 @@ export interface RouteLookups {
   textPromptFor(chatId: number, messageId: number): string | undefined;
   /** App that sent `messageId` through the hub, if still known and allowed on this bot. */
   senderOf(chatId: number, messageId: number): string | undefined;
+  /** Chat of a declared group, while it is known. */
+  groupChat(group: string): number | undefined;
 }
 
 export type Decision =
@@ -48,7 +50,7 @@ export function isAllowed(bot: BotConfig, access: Access | undefined, chatId: nu
   return true;
 }
 
-export function routeMatches(route: Route, classified: Classified, callbackData: string | undefined): boolean {
+export function routeMatches(route: Route, classified: Classified, callbackData: string | undefined, lookups: RouteLookups): boolean {
   if (route.updates && !route.updates.includes(classified.kind)) return false;
   if (route.commands && !(classified.command && route.commands.includes(classified.command.command))) return false;
   if (route.startPayload !== undefined) {
@@ -59,6 +61,8 @@ export function routeMatches(route: Route, classified: Classified, callbackData:
     if (callbackData !== route.callbackPrefix && !callbackData.startsWith(`${route.callbackPrefix}:`)) return false;
   }
   if (route.chats && (classified.chat === undefined || !route.chats.includes(classified.chat.id))) return false;
+  const chatId = classified.chat?.id;
+  if (route.groups && (chatId === undefined || !route.groups.some((group) => lookups.groupChat(group) === chatId))) return false;
   if (route.threads && (classified.threadId === undefined || !route.threads.includes(classified.threadId))) return false;
   return true;
 }
@@ -96,7 +100,7 @@ export function route(bot: BotConfig, update: TgUpdate, lookups: RouteLookups, b
   }
 
   for (const candidate of bot.routes) {
-    if (!routeMatches(candidate, classified, callbackData)) continue;
+    if (!routeMatches(candidate, classified, callbackData, lookups)) continue;
     if (!isAllowed(bot, candidate.access, chatId, userId)) return { action: "drop", classified, reason: "unauthorized" };
     return { action: "deliver", classified, apps: candidate.apps };
   }

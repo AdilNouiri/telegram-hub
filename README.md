@@ -26,7 +26,8 @@ What the hub takes care of:
   (a double click does not trigger a billable action twice);
 - **Telegram limits respected** on the hub side (1 msg/s per chat, 20/min per group, ~30/s per bot)
   with handling of `429 retry_after`;
-- **named groups**: groups known by a key (`client`, `venture`), and a record of the groups and
+- **named groups**: groups known by a key (`client`, `venture`), to send to
+  (`hub.send({ group: "client", text })`) and to route by, and a record of the groups and
   channels each bot is in, with its status and rights (`tg-hub groups`).
 
 No runtime dependency outside Node.js: `node:http`, `node:sqlite`, `node:crypto`,

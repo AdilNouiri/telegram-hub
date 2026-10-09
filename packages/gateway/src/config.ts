@@ -15,6 +15,8 @@ export interface Route {
   startPayload?: string;
   callbackPrefix?: string;
   chats?: number[];
+  /** Keys of declared groups; the route matches their chats. */
+  groups?: string[];
   threads?: number[];
   updates?: UpdateKind[];
   access?: Access;
@@ -222,7 +224,7 @@ function parseRoute(check: Checker, path: string, value: unknown): Route | undef
     check.fail(path, "must be an object");
     return undefined;
   }
-  check.allowedKeys(path, value, ["app", "command", "description", "startPayload", "callbackPrefix", "chat", "thread", "update", "access"]);
+  check.allowedKeys(path, value, ["app", "command", "description", "startPayload", "callbackPrefix", "chat", "group", "thread", "update", "access"]);
   const apps = check.strings(`${path}.app`, value.app, NAME_PATTERN);
   if (!apps || apps.length === 0) {
     if (value.app === undefined) check.fail(`${path}.app`, "is required");
@@ -249,6 +251,8 @@ function parseRoute(check: Checker, path: string, value: unknown): Route | undef
   }
   const chats = check.integers(`${path}.chat`, value.chat);
   if (chats) route.chats = chats;
+  const groups = check.strings(`${path}.group`, value.group, NAME_PATTERN);
+  if (groups) route.groups = groups;
   const threads = check.integers(`${path}.thread`, value.thread);
   if (threads) route.threads = threads;
   const updates = toList(value.update);
@@ -398,6 +402,7 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
         prefixes.add(route.callbackPrefix);
       }
       for (const role of route.access?.roles ?? []) if (!bot.roles[role]) check.fail(`${path}.access.roles`, `unknown role "${role}"`);
+      for (const group of route.groups ?? []) if (!groups.has(group)) check.fail(`${path}.group`, `unknown group "${group}"`);
     });
     for (const role of bot.access?.roles ?? []) if (!bot.roles[role]) check.fail(`bots.${bot.name}.access.roles`, `unknown role "${role}"`);
     const published = bot.routes.filter((route) => route.description).length;

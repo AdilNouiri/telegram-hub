@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import type { TgUpdate } from "@telegram-hub/sdk";
-import { ADMIN_KEY, baseConfig, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
+import { createTelegramHub, type HubApiError, type TgUpdate } from "@telegram-hub/sdk";
+import { ADMIN_KEY, APP_KEY, baseConfig, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 
 /** Supergroups that are in no access list of the bot. */
 const VENTURE_CHAT = -1003;
@@ -30,10 +30,9 @@ describe("named groups", () => {
   before(async () => {
     telegram = await startFakeTelegram();
     app = await startFakeApp();
-    hub = await startHub(
-      telegram,
-      baseConfig(app.url, { groups: { client: { chatId: GROUP, title: "Client", bots: ["ops"] }, venture: { bots: ["ops"] }, spare: {} } }),
-    );
+    const config = baseConfig(app.url, { groups: { client: { chatId: GROUP, title: "Client", bots: ["ops"] }, venture: { bots: ["ops"] }, spare: {} } });
+    config.bots.ops.routes.unshift({ group: "client", app: ["ops", "other"] } as never);
+    hub = await startHub(telegram, config);
   });
   // The fake servers must close even when the hub failed to start, or the test process never exits.
   after(async () => {
@@ -164,5 +163,27 @@ describe("named groups", () => {
     const unknownChat = await running().api("POST", "/admin/bots/ops/groups/spare/leave", undefined, ADMIN_KEY);
     assert.equal(unknownChat.status, 409);
     assert.equal(telegram.callsTo("leaveChat").length, 1);
+  });
+
+  it("sends to a group by key: the hub fills in the chat id and keeps the access checks", async () => {
+    const sdk = createTelegramHub({ url: running().url, appKey: APP_KEY, bot: "ops" });
+    await sdk.send({ group: "client", text: "Hello client" });
+    assert.deepEqual(telegram.callsTo("sendMessage").map((call) => call.params), [{ chat_id: GROUP, text: "Hello client" }]);
+
+    const prompt = await sdk.ask({ group: "client", text: "Ship it?", options: ["Yes"] });
+    assert.equal(prompt.chatId, GROUP);
+
+    const refused = async (send: Promise<unknown>, status: number) => assert.rejects(send, (error: HubApiError) => error.status === status);
+    await refused(sdk.send({ group: "nope", text: "x" }), 404);
+    await refused(sdk.send({ group: "spare", text: "x" }), 409);
+    await refused(sdk.send({ group: "venture", text: "x" }), 403);
+    await refused(sdk.call("sendMessage", { chat_id: OWNER, group: "client", text: "x" }), 400);
+    await refused(sdk.ask({ group: "venture", text: "x", options: ["Yes"] }), 403);
+    assert.equal(telegram.callsTo("sendMessage").length, 2, "nothing refused reached Telegram");
+  });
+
+  it("routes an update from a group's chat by the group key", async () => {
+    await deliver(messageUpdate("hello client", { chatId: GROUP }));
+    assert.equal(app.received.length, 2, "the group route delivers to both apps; the catch-all would deliver to one");
   });
 });

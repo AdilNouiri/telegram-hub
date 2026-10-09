@@ -85,7 +85,8 @@ groups add-link` issues a `startgroup` link that carries it, and Telegram sends
 because a new group is in no access list yet. The token is what authorizes the link: 128 random
 bits, single use, valid 24 hours, issued only through the admin API. A link gives no access to
 the chat (the bot's access lists still apply), and a configured `chatId` wins over a link, so the
-configuration stays the authority.
+configuration stays the authority. A send to a group key is resolved to its chat id before the
+outbound checks, so it passes exactly the checks a send to that chat id would.
 
 ### Signed events
 

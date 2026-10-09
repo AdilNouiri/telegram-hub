@@ -218,8 +218,10 @@ export interface PromptOption {
   url?: string;
 }
 
-export interface CreatePromptRequest {
-  chatId: ChatId;
+/** Where a call goes: a chat id or @username, or the key of a group declared in the hub configuration. */
+export type ChatTarget = { chatId: ChatId; group?: never } | { group: string; chatId?: never };
+
+export type CreatePromptRequest = ChatTarget & {
   text: string;
   threadId?: number;
   parseMode?: "HTML" | "MarkdownV2";
@@ -236,7 +238,7 @@ export interface CreatePromptRequest {
   replyToMessageId?: number;
   /** Opaque value echoed back in every answer event. */
   metadata?: unknown;
-}
+};
 
 export interface PromptCreated {
   promptId: string;

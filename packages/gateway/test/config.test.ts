@@ -103,6 +103,12 @@ describe("config", () => {
     assert.ok(found.some((p) => p === 'groups.c.chatId: chat -100 is already the chat of group "b"'));
   });
 
+  it("refuses a route to an undeclared group", () => {
+    const raw = baseConfig("http://app.test", { groups: { client: {} } });
+    raw.bots.ops.routes = [{ group: ["client", "ghost"], app: "ops" }] as never;
+    assert.deepEqual(problems(raw), ['bots.ops.routes[0].group: unknown group "ghost"']);
+  });
+
   it("refuses hub-owned methods in extraMethods and unknown keys", () => {
     const raw = { ...baseConfig("http://app.test"), options: { extraMethods: ["setWebhook"], typo: 1 } };
     const found = problems(raw);

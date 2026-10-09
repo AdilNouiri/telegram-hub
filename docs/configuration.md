@@ -92,6 +92,7 @@ present must match (logical AND). A route without keys catches everything.
 | `startPayload` | a `/start <payload>` deep link whose payload starts with this value |
 | `callbackPrefix` | a click whose `callback_data` is `<prefix>` or starts with `<prefix>:` |
 | `chat` | a chat id or a list |
+| `group` | the chat of a [named group](#named-groups), or a list of group keys; a group whose chat is not known yet matches nothing |
 | `thread` | a forum topic (`message_thread_id`) or a list |
 | `update` | an update type: `message`, `edited_message`, `callback_query`, `my_chat_member`, `chat_member` |
 | `access` | not a key: the route's access condition (`chats`, `users`, `roles`) |
@@ -155,6 +156,11 @@ It records them before any access check, because a group that is being set up is
 access list yet. Private chats are not recorded. `tg-hub groups` (`GET /admin/groups`) shows
 each declared group with the state of its expected bots, and every chat each bot is in. A bot
 that the hub has not seen join a group since it started recording shows the status `unknown`.
+
+Apps send to a group by its key instead of its chat id (`hub.send({ group: "client", text })`,
+or `"group": "client"` instead of `chat_id` in the HTTP API, see [api.md](api.md#sending-to-a-named-group)),
+and routes match a group by its key (`{ "group": "client", "app": "client-api" }`). The hub
+replaces the key by the group's chat id, then applies the usual checks.
 
 Declaring a group gives no access to it: when a bot has `access.chats`, the group's chat id must
 be in that list for the bot to receive its updates or send to it.

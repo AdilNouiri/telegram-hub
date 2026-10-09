@@ -11,7 +11,7 @@
         { "command": "deploy", "description": "Start a deployment", "app": "agents", "access": { "roles": ["admin"] } },
         { "callbackPrefix": "rv", "app": "review" },
         { "startPayload": "link_", "app": "agents" },
-        { "chat": -1001234567890, "thread": 42, "app": "review" },
+        { "group": "review", "thread": 42, "app": "review" },
         { "update": ["my_chat_member"], "app": ["ops-api", "agents"] },
         { "app": "ops-api" }
       ]
