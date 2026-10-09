@@ -1,0 +1,20 @@
+{
+  "name": "@telegram-hub/group-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "tg-group-admin: create and delete Telegram groups and add, remove or move bots with your own Telegram account (MTProto); runs on your machine only",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "tg-group-admin": "node src/main.ts",
+    "typecheck": "tsc --project tsconfig.json",
+    "test": "node --conditions=source --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "teleproto": "1.229.0"
+  }
+}

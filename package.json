@@ -16,7 +16,7 @@
   "scripts": {
     "build": "tsc --build tsconfig.build.json",
     "typecheck": "tsc --project tsconfig.json",
-    "test": "node --conditions=source --test --test-reporter=spec \"packages/*/test/**/*.test.ts\"",
+    "test": "node --conditions=source --test --test-reporter=spec \"packages/*/test/**/*.test.ts\" \"tools/*/test/**/*.test.ts\"",
     "check": "npm run typecheck && npm run build && npm test",
     "start": "node packages/gateway/dist/main.js",
     "dev": "node --conditions=source packages/gateway/src/main.ts",

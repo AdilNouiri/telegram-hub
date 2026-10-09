@@ -184,5 +184,7 @@ Change `HUB_ADMIN_KEY` and restart.
 
 Measured figures: see the [README](../README.md#limits). No runtime dependency is
 installed in production: the image's `node_modules` only contains links to the
-repository's packages. On a small machine, `NODE_OPTIONS=--max-old-space-size=64` bounds the
+repository's packages. `tools/group-admin` ([group-admin.md](group-admin.md)) has its own
+lockfile and is not an npm workspace, so neither the image nor `npm ci` at the root installs
+it; `.dockerignore` also leaves it out of the image's build context. On a small machine, `NODE_OPTIONS=--max-old-space-size=64` bounds the
 JavaScript heap (a 3-minute idle test with 16 MB ran without errors).

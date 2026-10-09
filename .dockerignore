@@ -6,3 +6,4 @@ tmp
 .git
 .env*
 *.sqlite*
+tools
