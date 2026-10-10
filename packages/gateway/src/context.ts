@@ -12,6 +12,8 @@ export interface BotRuntime {
   username?: string;
   lastUpdateAt?: number;
   lastError?: { at: number; message: string };
+  /** Start of the current run of failed getUpdates or getWebhookInfo calls; unset once one succeeds. */
+  apiFailingSince?: number;
   /** Last webhook error date reported by getWebhookInfo that was already alerted. */
   lastWebhookErrorDate?: number;
 }

@@ -241,7 +241,7 @@ group's chat is not known. `broadcast` takes chat ids only.
 
 | path | purpose |
 |---|---|
-| `GET /healthz` | no authentication; also checks the database |
+| `GET /healthz` | no authentication; also checks the database. `200 {"ok":true}`, or `503 {"ok":false,"description":...}` once a bot's Bot API calls have failed for 10 minutes or more (`getUpdates` in polling, the `getWebhookInfo` check every 5 minutes in webhook mode); `/admin/metrics` shows which bot and its last error |
 | `GET /admin/metrics` | counters, queue depth by state, last error and last update per bot, memory |
 | `GET /admin/bots` | `getMe` and `getWebhookInfo` of each bot |
 | `POST /admin/bots/<bot>/webhook` | (re)register the webhook (`setWebhook`) |

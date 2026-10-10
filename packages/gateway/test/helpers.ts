@@ -181,10 +181,16 @@ export interface TestHub {
   close(): Promise<void>;
 }
 
-export async function startHub(telegram: FakeTelegram, rawConfig: unknown, env: Record<string, string> = ENV): Promise<TestHub> {
+export async function startHub(telegram: FakeTelegram, rawConfig: unknown, env: Record<string, string> = ENV, now?: () => number): Promise<TestHub> {
   const logs: string[] = [];
   const config = parseConfig(rawConfig, env);
-  const hub = createHub(config, { dbPath: ":memory:", telegramApiUrl: telegram.url, logger: createLogger("debug", (line) => logs.push(line)), pollTimeoutSeconds: 1 });
+  const hub = createHub(config, {
+    dbPath: ":memory:",
+    telegramApiUrl: telegram.url,
+    logger: createLogger("debug", (line) => logs.push(line)),
+    pollTimeoutSeconds: 1,
+    ...(now ? { now } : {}),
+  });
   const server = await hub.listen(0, "127.0.0.1");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {

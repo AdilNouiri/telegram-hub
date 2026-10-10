@@ -381,3 +381,63 @@ describe("polling transport", () => {
     }
   });
 });
+
+describe("health", () => {
+  const TEN_MINUTES = 10 * 60_000;
+  const BAD_GATEWAY = { error_code: 502, description: "Bad Gateway" };
+
+  async function health(hub: TestHub) {
+    const response = await fetch(`${hub.url}/healthz`);
+    return { status: response.status, text: await response.text() };
+  }
+
+  it("answers 503 once a webhook bot's Bot API checks have failed for ten minutes, without details", async () => {
+    const telegram = await startFakeTelegram();
+    let clock = Date.now();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9"), ENV, () => clock);
+    try {
+      telegram.failNext("getWebhookInfo", BAD_GATEWAY, BAD_GATEWAY, BAD_GATEWAY);
+      await hub.hub.checkWebhooks();
+      clock += TEN_MINUTES / 2;
+      await hub.hub.checkWebhooks();
+      assert.equal((await health(hub)).status, 200, "two failed checks five minutes apart are not enough");
+      clock += TEN_MINUTES / 2;
+      await hub.hub.checkWebhooks();
+      const failing = await health(hub);
+      assert.equal(failing.status, 503);
+      assert.deepEqual(JSON.parse(failing.text), { ok: false, description: "Bot API calls have failed for 10 minutes or more for 1 bot(s)" });
+      assert.ok(!failing.text.includes(BOT_TOKEN) && !failing.text.includes("ops"));
+      await hub.hub.checkWebhooks();
+      assert.deepEqual(await health(hub), { status: 200, text: '{"ok":true}' });
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("counts a polling bot's failed getUpdates calls until one succeeds", async () => {
+    const telegram = await startFakeTelegram();
+    const config = baseConfig("http://127.0.0.1:9");
+    delete (config as { publicUrl?: string }).publicUrl;
+    let clock = Date.now();
+    const hub = await startHub(telegram, config, ENV, () => clock);
+    const getUpdatesCalls = async (count: number) => {
+      for (let i = 0; i < 400 && telegram.callsTo("getUpdates").length < count; i++) await sleep(10);
+      assert.ok(telegram.callsTo("getUpdates").length >= count, `${count} getUpdates calls`);
+    };
+    try {
+      telegram.failNext("getUpdates", BAD_GATEWAY, BAD_GATEWAY);
+      await hub.hub.start();
+      // The second call starts after the first failure was recorded.
+      await getUpdatesCalls(2);
+      clock += TEN_MINUTES;
+      assert.equal((await health(hub)).status, 503);
+      // The fourth call starts after the third one succeeded.
+      await getUpdatesCalls(4);
+      assert.equal((await health(hub)).status, 200);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+});

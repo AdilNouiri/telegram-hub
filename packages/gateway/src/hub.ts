@@ -167,6 +167,7 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
           { offset, timeout, allowed_updates: allowedUpdates(bot.config) },
           { signal, timeoutMs: timeout * 1000 + POLL_HTTP_MARGIN_MS },
         );
+        delete bot.apiFailingSince;
         for (const update of updates) {
           await runEffects(ingest(ctx, name, update));
           offset = update.update_id + 1;
@@ -176,6 +177,7 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
       } catch (error) {
         if (signal.aborted) break;
         bot.lastError = { at: now(), message: (error as Error).message };
+        bot.apiFailingSince ??= now();
         if (error instanceof TelegramError && error.errorCode === 409) {
           raiseAlert(ctx, `poll-conflict:${name}`, `bot ${name}: another process is polling this bot or a webhook is set (409 Conflict)`);
         } else {
@@ -192,12 +194,14 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
       if (bot.config.transport !== "webhook") continue;
       try {
         const info = await bot.client.call<{ last_error_date?: number; last_error_message?: string; pending_update_count?: number }>("getWebhookInfo");
+        delete bot.apiFailingSince;
         if (info.last_error_date && info.last_error_date !== bot.lastWebhookErrorDate) {
           bot.lastWebhookErrorDate = info.last_error_date;
           bot.lastError = { at: info.last_error_date * 1000, message: `webhook: ${info.last_error_message ?? "unknown error"}` };
           raiseAlert(ctx, `webhook:${name}`, `bot ${name}: Telegram reports a webhook delivery error: ${info.last_error_message ?? "unknown"} (pending updates: ${info.pending_update_count ?? "?"})`);
         }
       } catch (error) {
+        bot.apiFailingSince ??= now();
         log.warn("getWebhookInfo failed", { bot: name, error });
       }
     }

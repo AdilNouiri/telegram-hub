@@ -154,7 +154,10 @@ duplicates, refused, unrouted, events queued, deliveries, sends, rate-limit wait
 alerts), queue depth by state, last update and last error per bot, RSS.
 `alerts` (optional): the hub itself sends to a chat the dead letters, the webhook
 errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
-at most once per type every 10 minutes.
+at most once per type every 10 minutes. `/healthz` answers 503 once the hub's own Bot API
+calls for a bot (`getUpdates`, or that `getWebhookInfo` check) have failed for 10 minutes or
+more, so an external monitor also sees a revoked token or an unreachable Bot API, which no
+alert can report since the alert would go through the same Bot API.
 
 ## Verified Telegram facts
 

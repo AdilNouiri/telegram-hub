@@ -20,6 +20,8 @@ export interface AdminActions {
 }
 
 const WEBHOOK_SECRET_HEADER = "x-telegram-bot-api-secret-token";
+/** Twice the 5-minute webhook check in hub.ts, so that one failed check alone never turns /healthz red. */
+const BOT_API_FAILURE_LIMIT_MS = 10 * 60_000;
 
 function authenticateApp(ctx: HubContext, req: IncomingMessage): AppConfig {
   const key = bearerToken(req);
@@ -166,6 +168,12 @@ export function createRequestHandler(ctx: HubContext, admin: AdminActions) {
       path = url.pathname;
       if (url.pathname === "/healthz" && req.method === "GET") {
         ctx.store.getValue("health");
+        const limit = ctx.now() - BOT_API_FAILURE_LIMIT_MS;
+        const failing = [...ctx.bots.values()].filter((bot) => bot.apiFailingSince !== undefined && bot.apiFailingSince <= limit).length;
+        if (failing > 0) {
+          const description = `Bot API calls have failed for ${BOT_API_FAILURE_LIMIT_MS / 60_000} minutes or more for ${failing} bot(s)`;
+          return sendJson(res, 503, { ok: false, description });
+        }
         return sendJson(res, 200, { ok: true });
       }
       if (parts[0] === "telegram" && parts[2] === "webhook" && parts.length === 3 && req.method === "POST") {
