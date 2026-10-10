@@ -346,6 +346,23 @@ describe("end to end", () => {
     }
   });
 
+  it("a send that Telegram refuses for good raises an alert, and a refused alert raises none", async () => {
+    const alerting = await startHub(telegram, baseConfig(app.url, { alerts: { bot: "ops", chatId: OWNER } }));
+    const client = createTelegramHub({ url: alerting.url, appKey: APP_KEY, bot: "ops" });
+    try {
+      telegram.failNext("sendMessage", { error_code: 400, description: "Bad Request: chat not found" }, { error_code: 403, description: "Forbidden: bot was kicked from the group chat" });
+      await client.broadcast({ chatIds: [MEMBER], params: { text: "Maintenance at 23:00" } });
+      await alerting.drain();
+      const sends = telegram.callsTo("sendMessage");
+      assert.equal(sends.length, 2, "the broadcast, then one alert, and no alert about the alert");
+      assert.equal(sends[1]!.params.chat_id, OWNER);
+      assert.match(String(sends[1]!.params.text), /^\[telegram-hub\] send job \d+ for app "ops" failed: Bad Request: chat not found$/);
+      assert.ok(alerting.logs.some((line) => line.includes('"app":"_hub"') && line.includes("bot was kicked from the group chat")));
+    } finally {
+      await alerting.close();
+    }
+  });
+
   it("never logs tokens, keys or message text", () => {
     const all = hub.logs.join("\n");
     assert.ok(!all.includes(BOT_TOKEN));
