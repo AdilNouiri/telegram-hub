@@ -206,7 +206,7 @@ expires after 24 hours. The `admin` values are the ones Telegram documents for b
 | `HUB_CONFIG` | path of the config file (default `hub.config.json`) |
 | `HUB_CONFIG_JSON` | full configuration inline (takes precedence over `HUB_CONFIG`) |
 | `HUB_DB_PATH` | SQLite file (default `data/hub.sqlite`) |
-| `HUB_PORT` / `PORT` | HTTP port (default 8080; `PORT` is the one Railway injects) |
+| `HUB_PORT` / `PORT` | HTTP port: `HUB_PORT`, otherwise `PORT` (the one platforms such as Railway inject), otherwise 8080. The Docker image sets `HUB_PORT=8080`, so `PORT` has no effect there |
 | `HUB_HOST` | listening interface (default `0.0.0.0`) |
 | `HUB_LOG_LEVEL` | `debug`, `info` (default), `warn`, `error` |
 | `HUB_TRANSPORT` | forces `polling` or `webhook` for all bots (handy locally) |

@@ -120,9 +120,9 @@ References: https://docs.railway.com/volumes and https://docs.railway.com/refere
 3. The image runs as a non-root user; Railway states that such images have permission
    problems on a volume and suggests `RAILWAY_RUN_UID=0`: add this variable.
 4. Variables: the whole configuration in `HUB_CONFIG_JSON` (it contains no secret),
-   the tokens, `HUB_ADMIN_KEY`, `HUB_WEBHOOK_SECRET`, the signing secrets. Railway injects
-   `PORT`, which the hub uses if `HUB_PORT` is absent.
-5. Generate a public domain and put it in `publicUrl`.
+   the tokens, `HUB_ADMIN_KEY`, `HUB_WEBHOOK_SECRET`, the signing secrets. The image sets
+   `HUB_PORT=8080`, so the hub listens on 8080 and does not use the `PORT` that Railway injects.
+5. Generate a public domain pointing to port 8080 and put it in `publicUrl`.
 
 Railway constraints to be aware of: **no replicas with a volume** (consistent with the choice
 of a single instance) and **a short outage at every redeploy** of a service with a volume.
