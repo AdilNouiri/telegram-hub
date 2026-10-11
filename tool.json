@@ -3,7 +3,7 @@
   "category": "services",
   "order": 40,
   "summary": "One gateway between Telegram and the projects: the hub owns the bots, receives every update, routes it to the right app and delivers HMAC-signed events, with a persistent queue and retries. Each project plugs in with the TypeScript SDK.",
-  "runs": "One Node.js process; deployment on a VPS (Docker or systemd) or on Railway, documented",
+  "runs": "On Railway: one service built from the root `Dockerfile`, listening on port `8080` behind the service's public domain, with its SQLite file on a volume mounted on `/data`",
   "details": [
     {
       "label": "Stores",
