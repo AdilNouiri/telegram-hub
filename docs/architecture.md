@@ -61,7 +61,8 @@ deliveries, bot+chat for sends) guarantees that a job waits as long as an older 
 same key is pending, including during its retries: the per-chat order is preserved. Retry:
 exponential backoff `retryBaseMs × 2^(n-1)` capped at `retryMaxMs`, ±20% jitter, dead letter
 after `maxDeliveryAttempts`. Telegram `429` responses reschedule the send after `retry_after`
-without using up an attempt; permanent refusals (4xx) are marked `failed` without a retry.
+without using up an attempt; permanent refusals (4xx) are marked `failed` without a retry
+and reported to the `alerts` chat.
 
 ### Transactional ingestion
 
@@ -152,9 +153,14 @@ registered secrets and any bot token pattern, as well as the `text`/`caption` fi
 JSON logs on stdout (one object per line). `/admin/metrics`: counters (updates received,
 duplicates, refused, unrouted, events queued, deliveries, sends, rate-limit waits,
 alerts), queue depth by state, last update and last error per bot, RSS.
-`alerts` (optional): the hub itself sends to a chat the dead letters, the webhook
-errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
-at most once per type every 10 minutes.
+`alerts` (optional): the hub itself sends to a chat the dead letters, the sends that
+Telegram refuses for good (a 4xx, for example a broadcast to a user who blocked the bot), the
+webhook errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
+at most once per type every 10 minutes. An alert that Telegram refuses is only logged
+(`send failed` with app `_hub`): alerting about it would fail the same way. `/healthz` answers 503 once the hub's own Bot API
+calls for a bot (`getUpdates`, or that `getWebhookInfo` check) have failed for 10 minutes or
+more, so an external monitor also sees a revoked token or an unreachable Bot API, which no
+alert can report since the alert would go through the same Bot API.
 
 ## Verified Telegram facts
 

@@ -174,6 +174,9 @@ export class Queue {
       if (error instanceof TelegramError && error.errorCode >= 400 && error.errorCode < 500) {
         // Bad request, bot blocked, chat not found: retrying cannot help.
         this.ctx.store.finishJob(job.id, "failed", now(), { error: error.description });
+        this.ctx.log.warn("send failed", { job: job.id, app: job.app, bot: job.bot, error: error.description });
+        // A refused alert is only logged: alerting about it would go to the same chat and fail again.
+        if (job.app !== HUB_APP) raiseAlert(this.ctx, `failed:send:${job.app}`, `send job ${job.id} for app "${job.app}" failed: ${error.description}`);
         return;
       }
       this.retryOrDie(job, (error as Error).message);

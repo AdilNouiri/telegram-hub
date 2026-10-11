@@ -27,7 +27,8 @@ export function createLogger(level: LogLevel = "info", write: (line: string) => 
   function clean(value: unknown, depth: number): unknown {
     if (typeof value === "string") return scrub(value);
     if (value instanceof Error) return scrub(`${value.name}: ${value.message}`);
-    if (depth > 4 || typeof value !== "object" || value === null) return value;
+    if (typeof value !== "object" || value === null) return value;
+    if (depth > 4) return "[TRUNCATED]";
     if (Array.isArray(value)) return value.map((item) => clean(item, depth + 1));
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) result[key] = SENSITIVE_KEY.test(key) ? "[REDACTED]" : clean(item, depth + 1);
