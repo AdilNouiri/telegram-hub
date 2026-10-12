@@ -434,6 +434,81 @@ describe("polling transport", () => {
   });
 });
 
+describe("bot status for apps", () => {
+  it("reports the transport, the webhook state without secrets, and the last update and delivery", async () => {
+    const telegram = await startFakeTelegram();
+    const app = await startSdkApp();
+    const hub = await startHub(telegram, baseConfig(app.url));
+    try {
+      const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY, bot: "ops" });
+      const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY, bot: "ops" });
+      assert.deepEqual(await ops.status(), {
+        bot: "ops",
+        transport: "webhook",
+        webhook: { host: null, pendingUpdateCount: 0 },
+        lastUpdateAt: null,
+        lastDeliveryAt: null,
+      });
+
+      telegram.setWebhookInfo({
+        url: "https://user:password@hub.example.com:8443/telegram/ops/webhook?key=secret-in-query",
+        has_custom_certificate: false,
+        pending_update_count: 3,
+        last_error_date: 1_800_000_000,
+        last_error_message: "Wrong response from the webhook: 502 Bad Gateway",
+        max_connections: 40,
+      });
+      const startedAt = Date.now();
+      assert.equal((await hub.webhook(messageUpdate("hello"))).status, 200);
+      await hub.drain();
+      const status = await ops.status();
+      assert.deepEqual(status.webhook, {
+        host: "hub.example.com:8443",
+        pendingUpdateCount: 3,
+        lastErrorDate: new Date(1_800_000_000_000).toISOString(),
+        lastErrorMessage: "Wrong response from the webhook: 502 Bad Gateway",
+      });
+      assert.ok(Date.parse(status.lastUpdateAt!) >= startedAt);
+      assert.ok(Date.parse(status.lastDeliveryAt!) >= Date.parse(status.lastUpdateAt!));
+      const otherStatus = await other.status();
+      assert.equal(otherStatus.lastUpdateAt, status.lastUpdateAt, "the last update is the bot's");
+      assert.equal(otherStatus.lastDeliveryAt, null, "the message was delivered to ops only");
+
+      const raw = await hub.api("GET", "/v1/bots/ops/status");
+      const text = JSON.stringify(raw.body);
+      for (const secret of [BOT_TOKEN, hub.hub.ctx.config.bots.get("ops")!.webhookSecret, "password", "secret-in-query", "/telegram/ops/webhook"]) {
+        assert.ok(!text.includes(secret), `the status does not contain ${secret}`);
+      }
+    } finally {
+      await hub.close();
+      await app.close();
+      await telegram.close();
+    }
+  });
+
+  it("does not call getWebhookInfo in polling mode, and answers only for a bot the app may use", async () => {
+    const telegram = await startFakeTelegram();
+    const config = baseConfig("http://127.0.0.1:9");
+    delete (config as { publicUrl?: string }).publicUrl;
+    (config.bots as Record<string, unknown>).spare = { tokenEnv: "SPARE_BOT_TOKEN" };
+    config.apps.other.bots = ["ops", "spare"];
+    const hub = await startHub(telegram, config, { ...ENV, SPARE_BOT_TOKEN: "654321:TEST-placeholder-token-not-real-111111" });
+    try {
+      const status = await hub.api("GET", "/v1/bots/ops/status");
+      assert.equal(status.status, 200);
+      assert.deepEqual(status.body.result, { bot: "ops", transport: "polling", lastUpdateAt: null, lastDeliveryAt: null });
+      assert.equal(telegram.callsTo("getWebhookInfo").length, 0);
+      assert.equal((await hub.api("GET", "/v1/bots/spare/status")).status, 403);
+      assert.equal((await hub.api("GET", "/v1/bots/spare/status", undefined, OTHER_APP_KEY)).status, 200);
+      assert.equal((await hub.api("GET", "/v1/bots/nope/status")).status, 404);
+      assert.equal((await hub.api("GET", "/v1/bots/ops/status", undefined, "thk_wrong")).status, 401);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+});
+
 describe("health", () => {
   const TEN_MINUTES = 10 * 60_000;
   const BAD_GATEWAY = { error_code: 502, description: "Bad Gateway" };

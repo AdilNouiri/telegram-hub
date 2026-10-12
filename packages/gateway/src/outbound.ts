@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { BroadcastResult, ChatId } from "@telegram-hub/sdk";
+import type { BotStatus, BroadcastResult, ChatId } from "@telegram-hub/sdk";
 import { HUB_OWNED_METHODS, type BotConfig, type HubConfig } from "./config.ts";
 import { callTelegram, isSendingMethod, type HubContext } from "./context.ts";
 import { requireGroupChat } from "./groups.ts";
@@ -225,6 +225,28 @@ export function broadcastStatus(ctx: HubContext, app: string, broadcastId: strin
     sent: results.filter((r) => r.status === "sent").length,
     failed: results.filter((r) => r.status === "failed").length,
     results,
+  };
+}
+
+/** A bot's state for an app that may use it. Only the host of the webhook URL is given: its path or query could hold a secret. */
+export async function botStatus(ctx: HubContext, app: string, botName: string): Promise<BotStatus> {
+  const transport = ctx.bots.get(botName)!.config.transport;
+  let webhook: BotStatus["webhook"];
+  if (transport === "webhook") {
+    // getWebhookInfo: https://core.telegram.org/bots/api#getwebhookinfo
+    const info = await callTelegram<{ url: string; pending_update_count: number; last_error_date?: number; last_error_message?: string }>(ctx, botName, "getWebhookInfo", {});
+    webhook = { host: URL.parse(info.url)?.host || null, pendingUpdateCount: info.pending_update_count };
+    if (info.last_error_date !== undefined) webhook.lastErrorDate = new Date(info.last_error_date * 1000).toISOString();
+    if (info.last_error_message !== undefined) webhook.lastErrorMessage = info.last_error_message;
+  }
+  const lastUpdateAt = ctx.store.lastUpdateAt(botName);
+  const lastDeliveryAt = ctx.store.lastDeliveryAt(app, botName);
+  return {
+    bot: botName,
+    transport,
+    ...(webhook ? { webhook } : {}),
+    lastUpdateAt: lastUpdateAt === undefined ? null : new Date(lastUpdateAt).toISOString(),
+    lastDeliveryAt: lastDeliveryAt === undefined ? null : new Date(lastDeliveryAt).toISOString(),
   };
 }
 

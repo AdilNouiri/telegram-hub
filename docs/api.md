@@ -30,6 +30,7 @@ const hub = createTelegramHub({
 | `updatePrompt(id, { text?, options? })` / `closePrompt(id, { text? })` / `getPrompt(id)` | change or close a prompt |
 | `broadcast({ chatIds, params, method? })` / `getBroadcast(id)` | send to several chats through the queue, with a result per chat |
 | `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
+| `status(bot?)` | the bot's transport, its webhook state as Telegram reports it, its last update and the last delivery to this app ([Bot status](#bot-status)) |
 | `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
 Every method that takes `chatId` takes `group` instead, the key of a
@@ -220,6 +221,7 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 | `POST /v1/bots/<bot>/broadcasts` | `{ chatIds, params, method? }` |
 | `GET /v1/broadcasts/<id>` | result per chat |
 | `GET /v1/bots/<bot>/files/<file_id>` | file content (`application/octet-stream`), 20 MB max |
+| `GET /v1/bots/<bot>/status` | the bot's state, for a diagnostics page ([Bot status](#bot-status)) |
 
 Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
 401 missing or wrong key, 403 bot, method or chat not allowed, 404 unknown, 409 prompt already
@@ -243,6 +245,39 @@ linked with `tg-hub groups add-link`), then applies the same checks as for a `ch
 must be allowed to use the bot, and the chat must be in the bot's `access.chats` when it has one.
 Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
 group's chat is not known. `broadcast` takes chat ids only.
+
+### Bot status
+
+`getWebhookInfo` is reserved to the hub, so an app's diagnostics page reads
+`GET /v1/bots/<bot>/status` (`hub.status()`) instead. Any app that may use the bot can call it:
+
+```json
+{
+  "bot": "ops",
+  "transport": "webhook",
+  "webhook": {
+    "host": "hub.example.com",
+    "pendingUpdateCount": 0,
+    "lastErrorDate": "2026-10-12T08:00:00.000Z",
+    "lastErrorMessage": "Wrong response from the webhook: 502 Bad Gateway"
+  },
+  "lastUpdateAt": "2026-10-12T09:15:02.120Z",
+  "lastDeliveryAt": "2026-10-12T09:15:02.180Z"
+}
+```
+
+- `transport` is `webhook` or `polling`.
+- `webhook` is only present in webhook mode. The hub calls `getWebhookInfo` for each request:
+  `host` is the host (and port) of the URL Telegram calls, `null` when no webhook is set, and
+  never its path, query or credentials; `pendingUpdateCount` counts the updates waiting for
+  delivery; `lastErrorDate` and `lastErrorMessage` are Telegram's most recent error while
+  delivering to the webhook, when it reports one.
+- `lastUpdateAt` is when the hub received the bot's last new update, and `lastDeliveryAt` when
+  the calling app last acknowledged an event of this bot. Both come from the hub's history, kept
+  `retentionDays` days, and are `null` when it holds none.
+
+The answer never contains a token or a secret. In webhook mode, when Telegram cannot be reached,
+the call fails like a Bot API call (502, or Telegram's own error code).
 
 ### Administration
 

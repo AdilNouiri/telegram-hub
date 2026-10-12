@@ -6,7 +6,7 @@ import { RateLimitedError, type HubContext } from "./context.ts";
 import { createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
 import { bearerToken, HttpError, readBody, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
-import { broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
+import { botStatus, broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
 import { closePrompt, createPrompt, getPrompt, updatePrompt } from "./prompts.ts";
 import type { JobStatus } from "./store.ts";
 import { TelegramError, TelegramNetworkError } from "./telegram.ts";
@@ -89,6 +89,7 @@ async function handleV1(ctx: HubContext, req: IncomingMessage, res: ServerRespon
   if (resource === "bots" && id) {
     const bot = botForApp(ctx, app, id);
     if (action === "files" && extra && method === "GET") return downloadFile(ctx, bot, extra, res);
+    if (action === "status" && method === "GET" && parts.length === 4) return sendJson(res, 200, { ok: true, result: await botStatus(ctx, app.name, bot) });
     if (method !== "POST" || !action || parts.length !== 4) throw new HttpError(404, "not found");
     const body = await readJsonObject(req);
     if (action === "prompts") return sendJson(res, 200, { ok: true, result: await createPrompt(ctx, app.name, bot, body) });

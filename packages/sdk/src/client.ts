@@ -1,5 +1,6 @@
 import { verifyAndParse, type HeadersLike } from "./receiver.ts";
 import type {
+  BotStatus,
   BroadcastRequest,
   BroadcastResult,
   ChatTarget,
@@ -256,6 +257,11 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     getBroadcast(broadcastId: string): Promise<BroadcastResult> {
       return request<BroadcastResult>("GET", `/v1/broadcasts/${encodeURIComponent(broadcastId)}`);
+    },
+
+    /** The bot's transport, the webhook state Telegram reports, and the last update and last delivery to this app. */
+    status(bot?: string): Promise<BotStatus> {
+      return request<BotStatus>("GET", `/v1/bots/${botName(bot)}/status`);
     },
 
     /** Downloads a file received in an event; the hub keeps the bot token. */

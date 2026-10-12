@@ -35,6 +35,7 @@ export async function startFakeTelegram() {
   const calls: TelegramCall[] = [];
   const pendingUpdates: TgUpdate[] = [];
   const failures = new Map<string, { error_code: number; description: string; retry_after?: number }[]>();
+  let webhookInfo: Record<string, unknown> = { url: "", pending_update_count: 0 };
   let nextMessageId = 100;
   const server = createServer(async (req, res) => {
     const url = req.url ?? "";
@@ -69,7 +70,7 @@ export async function startFakeTelegram() {
       case "getMe":
         return reply({ ok: true, result: { id: 1, is_bot: true, first_name: "Hub test", username: "hub_test_bot" } });
       case "getWebhookInfo":
-        return reply({ ok: true, result: { url: "", pending_update_count: 0 } });
+        return reply({ ok: true, result: webhookInfo });
       case "getUpdates": {
         const offset = Number(params.offset ?? 0);
         const deadline = Date.now() + Math.min(Number(params.timeout ?? 0) * 1000, 200);
@@ -96,6 +97,10 @@ export async function startFakeTelegram() {
     /** Makes the next call(s) to `method` fail with these errors, in order. */
     failNext(method: string, ...errors: { error_code: number; description: string; retry_after?: number }[]) {
       failures.set(method, [...(failures.get(method) ?? []), ...errors]);
+    },
+    /** Replaces what getWebhookInfo answers. */
+    setWebhookInfo(info: Record<string, unknown>) {
+      webhookInfo = info;
     },
     callsTo(method: string) {
       return calls.filter((call) => call.method === method);

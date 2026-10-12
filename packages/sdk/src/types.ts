@@ -288,6 +288,25 @@ export interface BroadcastResult {
   results: { chatId: ChatId; status: "pending" | "sent" | "failed"; messageId?: number; error?: string }[];
 }
 
+/** A bot's state as an app that may use the bot sees it. */
+export interface BotStatus {
+  bot: string;
+  transport: "webhook" | "polling";
+  /** What Telegram reports about the bot's webhook (getWebhookInfo); only in webhook mode. */
+  webhook?: {
+    /** Host (and port) of the URL Telegram calls, without credentials, path or query; null when no webhook is set. */
+    host: string | null;
+    pendingUpdateCount: number;
+    /** ISO time of Telegram's most recent error while delivering an update to the webhook. */
+    lastErrorDate?: string;
+    lastErrorMessage?: string;
+  };
+  /** ISO time at which the hub received the bot's last new update; null when none is in the kept history (retentionDays). */
+  lastUpdateAt: string | null;
+  /** ISO time of the last event of this bot the calling app acknowledged; null when none is in the kept history. */
+  lastDeliveryAt: string | null;
+}
+
 /** Error body shape, aligned with the Telegram Bot API error responses. */
 export interface HubErrorBody {
   ok: false;
