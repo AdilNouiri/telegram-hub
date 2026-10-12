@@ -13,7 +13,8 @@ import type {
   UpdatePromptRequest,
 } from "./types.ts";
 
-export type ParseMode = "HTML" | "MarkdownV2";
+/** "Markdown" is Telegram's legacy mode, kept for backward compatibility: https://core.telegram.org/bots/api#formatting-options */
+export type ParseMode = "HTML" | "MarkdownV2" | "Markdown";
 
 export interface InlineButton {
   text: string;

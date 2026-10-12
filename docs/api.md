@@ -41,8 +41,11 @@ Every method that takes `chatId` takes `group` instead, the key of a
 
 Errors are `HubApiError` (`status`, `description`, and `retryAfter` in seconds for a 429).
 
+`parseMode` is `"HTML"`, `"MarkdownV2"` or `"Markdown"`, Telegram's legacy mode kept for
+backward compatibility; the hub passes it to Telegram unchanged.
 Escaping for `parse_mode`: `escapeHtml`, `escapeMarkdownV2`, `escapeMarkdownV2Code`,
-`escapeMarkdownV2Url` (rules from https://core.telegram.org/bots/api#formatting-options).
+`escapeMarkdownV2Url` (rules from https://core.telegram.org/bots/api#formatting-options); there is
+no helper for the legacy `Markdown` mode.
 
 ## Receiving events
 

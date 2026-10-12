@@ -224,7 +224,7 @@ export type ChatTarget = { chatId: ChatId; group?: never } | { group: string; ch
 export type CreatePromptRequest = ChatTarget & {
   text: string;
   threadId?: number;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
   /** Buttons: a flat list (one per row) or rows of buttons. Omit for a text prompt. */
   options?: PromptOption[] | PromptOption[][];
   /** Ask for a free-text reply (ForceReply) instead of buttons. */
@@ -249,14 +249,14 @@ export interface PromptCreated {
 
 export interface UpdatePromptRequest {
   text?: string;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
   options?: PromptOption[] | PromptOption[][];
 }
 
 export interface ClosePromptRequest {
   /** Replaces the message text; without it, only the buttons are removed. */
   text?: string;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
 }
 
 export interface PromptStatus {

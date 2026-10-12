@@ -132,6 +132,25 @@ describe("client", () => {
   });
 });
 
+describe("client parse modes", () => {
+  it("passes the legacy Markdown parse mode to messages and prompts", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fakeFetch = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      return Response.json({ ok: true, result: { message_id: 1, chat: { id: 5, type: "private" }, date: 0 } });
+    }) as typeof fetch;
+    const hub = createTelegramHub({ url: "http://hub.test", appKey: "thk_x", bot: "ops", fetch: fakeFetch });
+    await hub.send({ chatId: 5, text: "*bold*", parseMode: "Markdown" });
+    await hub.ask({ chatId: 5, text: "*Ok?*", parseMode: "Markdown", options: ["Yes"] });
+    await hub.updatePrompt("p1", { text: "*Still ok?*", parseMode: "Markdown" });
+    await hub.closePrompt("p1", { text: "*Done*", parseMode: "Markdown" });
+    assert.deepEqual(
+      bodies.map((body) => body.parse_mode ?? body.parseMode),
+      ["Markdown", "Markdown", "Markdown", "Markdown"],
+    );
+  });
+});
+
 describe("client group targets", () => {
   it("sends a group key instead of chat_id, for messages, files, edits, deletions and prompts", async () => {
     const bodies: Record<string, unknown>[] = [];
