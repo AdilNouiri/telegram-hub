@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { ConfigError, loadConfig } from "@telegram-hub/gateway";
-import { createTelegramHub } from "@telegram-hub/sdk";
+import { createTelegramHub } from "@adilnouiri/telegram-hub-sdk";
 
 export const USAGE = `tg-hub <command> [arguments]
 

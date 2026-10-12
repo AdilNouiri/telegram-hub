@@ -1,4 +1,4 @@
-import type { TgUpdate } from "@telegram-hub/sdk";
+import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import type { Access, BotConfig, Route } from "./config.ts";
 import { RESERVED_CALLBACK_PREFIX } from "./config.ts";
 import type { Classified } from "./events.ts";

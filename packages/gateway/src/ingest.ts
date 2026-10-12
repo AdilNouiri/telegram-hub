@@ -1,4 +1,4 @@
-import type { TgUpdate } from "@telegram-hub/sdk";
+import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import type { HubContext } from "./context.ts";
 import { buildEvent } from "./events.ts";
 import { groupChatId, linkGroup, trackMembership } from "./groups.ts";

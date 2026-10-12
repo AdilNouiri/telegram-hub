@@ -64,10 +64,11 @@ Start the hub (without `publicUrl`, it uses long polling):
 NOTIFY_BOT_TOKEN='123456789:<BotFather token>' npm start
 ```
 
-From any project:
+From any project, after installing the SDK package
+([docs/deployment.md](docs/deployment.md#installing-it-in-an-app)):
 
 ```ts
-import { createTelegramHub } from "@telegram-hub/sdk";
+import { createTelegramHub } from "@adilnouiri/telegram-hub-sdk";
 
 const hub = createTelegramHub({ url: "http://localhost:8080", appKey: process.env.HUB_APP_KEY!, bot: "notify" });
 await hub.send({ chatId: 123456789, text: "Invoice 42 paid" });
@@ -105,7 +106,7 @@ Add a delivery address and a signing secret to the app, and routes to the bot:
 
 ```ts
 import { createServer } from "node:http";
-import { createTelegramHub, nodeHandler } from "@telegram-hub/sdk";
+import { createTelegramHub, nodeHandler } from "@adilnouiri/telegram-hub-sdk";
 
 const hub = createTelegramHub({ url: process.env.HUB_URL!, appKey: process.env.HUB_APP_KEY!, bot: "ops" });
 
@@ -133,7 +134,7 @@ example: [docs/api.md](docs/api.md).
 | [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups, environment variables |
 | [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
-| [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, rotation of tokens and keys |
+| [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, installing and publishing the SDK package, rotation of tokens and keys |
 | [docs/group-admin.md](docs/group-admin.md) | `tg-group-admin`: create and delete groups, add, remove and move bots with your own account |
 | [docs/migration.md](docs/migration.md) | migrating an existing bot (notifier, polling command bot, HITL bot, review bot) |
 

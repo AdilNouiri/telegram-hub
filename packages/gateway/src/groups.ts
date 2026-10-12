@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { TgChatMember, TgUpdate } from "@telegram-hub/sdk";
+import type { TgChatMember, TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { callTelegram, type HubContext } from "./context.ts";
 import { parseCommand } from "./events.ts";
 import { HttpError } from "./http.ts";

@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TgUpdate } from "@telegram-hub/sdk";
+import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { createRequestHandler, type AdminActions } from "./api.ts";
 import type { BotConfig, HubConfig } from "./config.ts";
 import { emptyMetrics, raiseAlert, type BotRuntime, type HubContext } from "./context.ts";

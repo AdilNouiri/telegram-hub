@@ -1,7 +1,7 @@
 // Minimal app behind a Telegram Hub: answers /ping, runs a /deploy approval and a
 // multi-step review message. Run with: npm start --workspace examples/basic-app
 import { createServer } from "node:http";
-import { createTelegramHub, escapeHtml, memoryIdempotencyStore, nodeHandler, runOnce, type HubEvent } from "@telegram-hub/sdk";
+import { createTelegramHub, escapeHtml, memoryIdempotencyStore, nodeHandler, runOnce, type HubEvent } from "@adilnouiri/telegram-hub-sdk";
 
 const hub = createTelegramHub({
   url: process.env.HUB_URL ?? "http://localhost:8080",

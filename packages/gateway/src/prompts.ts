@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { AnswerEvent, CreatePromptRequest, PromptOption, PromptStatus, TgMessage, TgUpdate } from "@telegram-hub/sdk";
+import type { AnswerEvent, CreatePromptRequest, PromptOption, PromptStatus, TgMessage, TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { callTelegram, type HubContext } from "./context.ts";
 import { baseEvent, extractFiles, type Classified } from "./events.ts";
 import { requireGroupChat } from "./groups.ts";

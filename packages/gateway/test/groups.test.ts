@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { createTelegramHub, type HubApiError, type TgUpdate } from "@telegram-hub/sdk";
+import { createTelegramHub, type HubApiError, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { ADMIN_KEY, APP_KEY, baseConfig, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 
 /** Supergroups that are in no access list of the bot. */

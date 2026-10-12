@@ -9,7 +9,7 @@ import type {
   TgUpdate,
   TgUser,
   UpdateKind,
-} from "@telegram-hub/sdk";
+} from "@adilnouiri/telegram-hub-sdk";
 
 export interface Classified {
   kind: UpdateKind;
