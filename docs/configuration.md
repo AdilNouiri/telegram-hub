@@ -301,6 +301,87 @@ group are the ones its `bots` lists and the ones `tg-hub groups add-link` linked
   When a bot with a stored topic is not in the group's `bots`, the line starts with the `bots` list
   that includes it, since the configuration accepts a `threads` entry only for a listed bot.
 
+### Category groups: step by step
+
+A category is a supergroup with topics in which each project bot has its own topic. The commands
+below use placeholders: the group key `venture`, the bots `client_notify`, `venture_ops` and
+`venture_alerts` (their names in `bots` of the hub configuration), and the chat id
+`-1001234567890`. `tg-hub` needs `HUB_URL` and `HUB_ADMIN_KEY`.
+
+#### Add a project bot to a category
+
+The bot is declared in `bots` of the configuration, and the category is declared in `groups`.
+
+1. Issue a link that adds the bot as an administrator with the `manage_topics` right only:
+
+   ```bash
+   tg-hub groups add-link client_notify venture --admin manage_topics
+   ```
+
+2. Open the printed link in Telegram, pick the category group, and confirm adding the bot. The
+   link works once, within 24 hours.
+3. The hub then links the bot to the group and creates the bot's topic, named after the bot.
+   Check it:
+
+   ```bash
+   tg-hub groups
+   ```
+
+   The bot appears under `venture` with a `thread` and `"threadSource": "stored"`. With
+   `"thread": null`, `threadError` gives the reason.
+4. Optional: paste the settings that `tg-hub groups` prints after the JSON into `groups.venture`
+   of the configuration, to keep the topic if the hub's database is lost.
+
+A bot whose app reads plain text receives every message of the group, since it is an
+administrator ([privacy mode](#one-topic-per-bot)); the hub passes on only those of its topic. When
+the bot has `access.chats`, the group's chat id must be in that list, as for any group.
+
+For a bot that is already in the group, give it the `manage_topics` right in Telegram (the hub
+then creates its topic, if the bot is in the group's `bots` or was linked with `add-link`), or
+run:
+
+```bash
+tg-hub groups add-topic client_notify venture
+```
+
+#### Create a new category
+
+1. Create the supergroup with topics turned on: in Telegram, create a group and turn on Topics
+   in its settings; or, from your machine ([group-admin.md](group-admin.md)):
+
+   ```bash
+   tg-group-admin create venture "Venture" --topics
+   ```
+
+   Turning topics on in Telegram can turn a basic group into a supergroup, which changes its chat
+   id, so link the bots only after this step.
+2. Declare the group in the hub configuration, with the bots it will hold, then restart (or
+   redeploy) the hub:
+
+   ```json
+   "groups": {
+     "venture": { "title": "Venture", "bots": ["venture_ops", "venture_alerts"] }
+   }
+   ```
+
+   `chatId` can stay out: the first link in step 3 teaches it to the hub. When
+   `tg-group-admin create` printed the chat id, you can set `"chatId": -1001234567890` now.
+3. Add each bot as in [Add a project bot to a category](#add-a-project-bot-to-a-category):
+
+   ```bash
+   tg-hub groups add-link venture_ops venture --admin manage_topics
+   tg-hub groups add-link venture_alerts venture --admin manage_topics
+   ```
+
+   Open each link in Telegram and pick the new group. The first `/start` links the group to its
+   chat, and each one creates that bot's topic.
+4. Check with `tg-hub groups`: `venture` has a `chatId` (`"chatIdSource": "link"` when it was not
+   configured) and each bot has a `thread`.
+5. A bot of the group that has `access.chats` needs the chat id in that list: without it, the bot
+   neither receives the group's messages nor sends there (its topic is created anyway). Optionally,
+   also copy the chat id into `chatId` and the printed `threads` settings into `groups.venture`,
+   to keep them if the hub's database is lost.
+
 ## Environment variables
 
 | variable | purpose |

@@ -133,7 +133,7 @@ example: [docs/api.md](docs/api.md).
 
 | Document | Contents |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups, environment variables |
+| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups and their topics, adding a bot to a category and creating a category step by step, environment variables |
 | [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
 | [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, installing and publishing the SDK package, rotation of tokens and keys |
