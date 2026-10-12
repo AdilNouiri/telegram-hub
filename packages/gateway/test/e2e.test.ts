@@ -1,10 +1,11 @@
 // End-to-end: fake Bot API server <-> gateway <-> app using the SDK (client and receiver). No network.
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { createTelegramHub, HubApiError, nodeHandler, type AnswerEvent, type HubEvent, type TelegramHub } from "@telegram-hub/sdk";
+import { MAX_BODY_BYTES, MAX_UPLOAD_BYTES } from "../src/http.ts";
 import {
   ADMIN_KEY,
   APP_KEY,
@@ -350,6 +351,68 @@ describe("end to end", () => {
     assert.deepEqual(event.type === "message" && event.files, [{ kind: "document", fileId: "F1", fileUniqueId: "U1", fileSize: 11, fileName: "a.pdf", mimeType: "application/pdf" }]);
     const bytes = await sdk.downloadFile("F1");
     assert.equal(Buffer.from(bytes).toString(), "hello-file!");
+  });
+
+  it("uploads a local file as multipart/form-data with the checks of the JSON path, and records the sent message", async () => {
+    const bytes = Buffer.concat([Buffer.from([0x00, 0xff, 0x80, 0x0d, 0x0a]), Buffer.from("fake video content")]);
+    const sent = await sdk.sendVideo({
+      chatId: OWNER,
+      file: { data: bytes, filename: "clip.mp4" },
+      caption: "Clip of the day",
+      silent: true,
+      buttons: [[{ text: "Approve", data: "rv:ok:1" }]],
+    });
+    const call = telegram.callsTo("sendVideo")[0]!;
+    assert.equal(call.token, BOT_TOKEN);
+    assert.deepEqual(call.files, { video: { name: "clip.mp4", bytes } });
+    const { reply_markup: markup, ...fields } = call.params;
+    assert.deepEqual(fields, { chat_id: String(OWNER), caption: "Clip of the day", disable_notification: "true" });
+    assert.deepEqual(JSON.parse(markup as string), { inline_keyboard: [[{ text: "Approve", callback_data: "rv:ok:1" }]] });
+
+    await deliver(messageUpdate("nice clip", { replyTo: sent.message_id }));
+    const reply = app.events[0]!;
+    assert.equal(reply.type === "message" && reply.replyToMessageId, sent.message_id, "the uploaded message is recorded as sent by the app");
+
+    const file = { data: bytes, filename: "clip.mp4" };
+    const refused = (send: Promise<unknown>, status: number) => assert.rejects(send, (error: HubApiError) => error.status === status);
+    await refused(sdk.sendVideo({ chatId: OWNER, file, caption: " " }), 400);
+    await refused(sdk.sendVideo({ chatId: OWNER, file, buttons: [[{ text: "b", data: "zz:1" }]] }), 400);
+    await refused(sdk.sendVideo({ chatId: STRANGER, file }), 403);
+    assert.equal(telegram.callsTo("sendVideo").length, 1, "nothing refused reached Telegram");
+  });
+
+  it("accepts a multipart body above the JSON limit on upload methods only, and refuses one declared above the upload limit", async () => {
+    const large = Buffer.alloc(MAX_BODY_BYTES + 1024, 7);
+    await sdk.sendDocument({ chatId: OWNER, file: { data: large, filename: "large.bin" } });
+    assert.ok(telegram.callsTo("sendDocument")[0]!.files!.document!.bytes.equals(large));
+
+    const json = await hub.api("POST", "/v1/bots/ops/sendDocument", { chat_id: OWNER, document: "x".repeat(MAX_BODY_BYTES) });
+    assert.equal(json.status, 413, "a JSON body keeps the 1 MB limit");
+
+    const form = new FormData();
+    form.append("chat_id", String(OWNER));
+    form.append("text", "hello");
+    const notUpload = await fetch(`${hub.url}/v1/bots/ops/sendMessage`, { method: "POST", headers: { authorization: `Bearer ${APP_KEY}` }, body: form });
+    assert.equal(notUpload.status, 400, "sendMessage takes JSON only");
+
+    const declaredTooLarge = await new Promise<number>((resolve, reject) => {
+      const request = httpRequest(`${hub.url}/v1/bots/ops/sendVideo`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${APP_KEY}`, "content-type": "multipart/form-data; boundary=x", "content-length": String(MAX_UPLOAD_BYTES + 1) },
+      });
+      request.on("error", reject);
+      request.on("response", (response) => {
+        response.on("error", reject);
+        response.resume();
+        response.on("end", () => {
+          resolve(response.statusCode ?? 0);
+          request.destroy();
+        });
+      });
+      request.flushHeaders();
+    });
+    assert.equal(declaredTooLarge, 413, "refused from the declared length, before the body is read");
+    assert.equal(telegram.calls.length, 1, "only the first upload reached Telegram");
   });
 
   it("broadcasts through the queue with per-chat results", async () => {

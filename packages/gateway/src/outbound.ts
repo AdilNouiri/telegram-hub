@@ -33,6 +33,9 @@ export const DEFAULT_METHODS = [
   "getChat",
 ];
 
+/** Methods that also accept a multipart/form-data body, to upload a file. */
+export const UPLOAD_METHODS = new Set(["sendPhoto", "sendVideo", "sendDocument", "sendAudio", "sendVoice", "sendAnimation"]);
+
 // sendMessage text: "1-4096 characters after entities parsing" (https://core.telegram.org/bots/api#sendmessage).
 export const MAX_TEXT_LENGTH = 4096;
 const MAX_CALLBACK_DATA_BYTES = 64;

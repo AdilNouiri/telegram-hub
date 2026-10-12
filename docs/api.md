@@ -21,7 +21,7 @@ const hub = createTelegramHub({
 | `send({ chatId, text, parseMode?, threadId?, replyToMessageId?, silent?, buttons?, replyMarkup?, extra? })` | `sendMessage`; plain text longer than 4096 characters is split by the hub (the last part is returned) |
 | `edit({ chatId, messageId, text, … })` | `editMessageText` |
 | `answer({ callbackQueryId, text?, showAlert? })` | `answerCallbackQuery` for the app's own buttons |
-| `sendPhoto` / `sendDocument({ chatId, file, caption?, … })` | by HTTPS URL or `file_id` |
+| `sendPhoto` / `sendVideo` / `sendDocument({ chatId, file, caption?, … })` | by HTTPS URL, by `file_id`, or a local file `{ data, filename }` (`data`: a `Blob`, `Buffer` or `Uint8Array`) uploaded as `multipart/form-data`, 50 MB max ([Uploading files](#uploading-files)) |
 | `deleteMessage({ chatId, messageId })` | `deleteMessage` |
 | `call(method, params, bot?)` | any allowed method, with raw Bot API parameters (`sendMediaGroup`, `sendChatAction`, `pinChatMessage`…) |
 | `prompt({ chatId, text, options \| input, mode?, ttlSeconds?, role?, metadata?, … })` | generic action message (see below) |
@@ -213,7 +213,7 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 
 | method and path | purpose |
 |---|---|
-| `POST /v1/bots/<bot>/<method>` | Bot API call (JSON); allowed methods: `sendMessage`, `editMessageText`, `editMessageCaption`, `editMessageReplyMarkup`, `editMessageMedia`, `answerCallbackQuery`, `sendPhoto`, `sendDocument`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendMediaGroup`, `sendLocation`, `sendChatAction`, `copyMessage`, `forwardMessage`, `deleteMessage`, `pinChatMessage`, `unpinChatMessage`, `getChat`, plus `options.extraMethods` |
+| `POST /v1/bots/<bot>/<method>` | Bot API call (JSON, or `multipart/form-data` to upload a file: see [Uploading files](#uploading-files)); allowed methods: `sendMessage`, `editMessageText`, `editMessageCaption`, `editMessageReplyMarkup`, `editMessageMedia`, `answerCallbackQuery`, `sendPhoto`, `sendDocument`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendMediaGroup`, `sendLocation`, `sendChatAction`, `copyMessage`, `forwardMessage`, `deleteMessage`, `pinChatMessage`, `unpinChatMessage`, `getChat`, plus `options.extraMethods` |
 | `POST /v1/bots/<bot>/prompts` | create a prompt (body: see `prompt()`) |
 | `GET /v1/prompts/<id>` | state of one of the app's prompts |
 | `PATCH /v1/prompts/<id>` | `{ text?, parseMode?, options? }` |
@@ -245,6 +245,44 @@ linked with `tg-hub groups add-link`), then applies the same checks as for a `ch
 must be allowed to use the bot, and the chat must be in the bot's `access.chats` when it has one.
 Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
 group's chat is not known. `broadcast` takes chat ids only.
+
+### Uploading files
+
+`sendPhoto`, `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice` and `sendAnimation` also accept
+a `multipart/form-data` body, to upload a local file instead of giving a URL or a `file_id`. The
+fields are the method's Bot API parameters, as Telegram takes them in a form
+(https://core.telegram.org/bots/api#sending-files): the file in its own field (`photo`, `video`…),
+the other parameters as text, and objects such as `reply_markup` as JSON strings.
+
+```bash
+curl -X POST https://hub.example.com/v1/bots/ops/sendVideo \
+  -H "authorization: Bearer $HUB_APP_KEY" \
+  -F chat_id=-1001234567890 -F caption="Clip of the day" \
+  -F 'reply_markup={"inline_keyboard":[[{"text":"Approve","callback_data":"rv:ok:42"}]]}' \
+  -F video=@clip.mp4
+```
+
+```ts
+import { readFile } from "node:fs/promises";
+
+await hub.sendVideo({
+  chatId,
+  file: { data: await readFile("clip.mp4"), filename: "clip.mp4" },
+  caption: "Clip of the day",
+  buttons: [[{ text: "Approve", data: "rv:ok:42" }]],
+});
+```
+
+- The whole body may be up to 50 MB, Telegram's upload limit for files other than photos;
+  Telegram itself refuses a photo above 10 MB. Every other request keeps the 1 MB JSON limit, and
+  a `multipart/form-data` body sent to another method is refused (400).
+- The hub applies the checks of the JSON path: the app may use the bot, the chat is in the
+  bot's access lists (`chat_id` arrives as text, and a decimal string counts as the number), the
+  caption is not empty, `callback_data` starts with a prefix routed to the app, the send takes a
+  rate-limit slot, and a reply to the sent message comes back to the app.
+- The hub reads the whole body into memory before it checks the fields, then sends Telegram a new
+  form built from the checked fields: an upload occupies several times its size in memory while
+  it is handled ([measured figures](deployment.md#memory-and-footprint)).
 
 ### Bot status
 

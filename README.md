@@ -162,8 +162,12 @@ example: [docs/api.md](docs/api.md).
 - **A single instance** per SQLite file (a deliberate choice, see
   [architecture](docs/architecture.md#a-single-instance)). The apps, on the other hand, can be replicated freely.
 - **At-least-once** delivery and ordering guaranteed **per app and per chat** only.
-- Files are sent **by URL or `file_id`** (no multipart upload through the hub for now);
-  downloads are limited to 20 MB (the `getFile` limit).
+- Files are sent by URL, by `file_id`, or uploaded as `multipart/form-data` on `sendPhoto`,
+  `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice` and `sendAnimation`, **up to 50 MB** per
+  request (Telegram's upload limit for bots, 10 MB for a photo). The hub holds several copies of
+  an upload in memory while it handles it: one 50 MB upload took its RSS to about 490 MB
+  ([deployment](docs/deployment.md#memory-and-footprint)). Downloads are limited to 20 MB (the
+  `getFile` limit).
 - Automatic splitting of long messages only applies to plain text (without
   `parse_mode` or `entities`).
 - Measured footprint (Node 24.21, Linux x86-64, one bot in long polling against a fake local
@@ -178,8 +182,7 @@ example: [docs/api.md](docs/api.md).
 
 1. **First client**: the Telegram module of Claude HQ, for multi-account notifications
    (one shared bot, one app per account or one `chat`/`thread` per account).
-2. File upload (multipart) through the `/v1` API.
-3. Migration of existing bots (see [docs/migration.md](docs/migration.md)).
+2. Migration of existing bots (see [docs/migration.md](docs/migration.md)).
 
 ## Development
 

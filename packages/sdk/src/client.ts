@@ -49,10 +49,16 @@ export type SendMessageParams = CommonSendOptions & ChatTarget & { text: string 
 
 export type EditMessageParams = Omit<CommonSendOptions, "threadId" | "replyToMessageId" | "silent"> & ChatTarget & { messageId: number; text: string };
 
+/** A local file to upload through the hub: its content and the file name Telegram shows. */
+export interface UploadFile {
+  data: Blob | Uint8Array;
+  filename: string;
+}
+
 export type SendFileParams = CommonSendOptions &
   ChatTarget & {
-    /** HTTPS URL or a Telegram file_id. */
-    file: string;
+    /** HTTPS URL, a Telegram file_id, or a local file, uploaded as multipart/form-data. */
+    file: string | UploadFile;
     caption?: string;
   };
 
@@ -105,6 +111,18 @@ function chatParams(target: ChatTarget): Record<string, unknown> {
   return target.group === undefined ? { chat_id: target.chatId } : { group: target.group };
 }
 
+/** The upload as a form: the file, and the other parameters as Telegram takes them in a form (objects as JSON). */
+function uploadForm(params: Record<string, unknown>, field: string, file: UploadFile): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(params)) {
+    // Skipped like JSON.stringify skips it in a JSON body.
+    if (value === undefined) continue;
+    form.append(key, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  form.append(field, file.data instanceof Blob ? file.data : new Blob([file.data]), file.filename);
+  return form;
+}
+
 function commonParams(options: CommonSendOptions): Record<string, unknown> {
   return {
     ...(options.threadId === undefined ? {} : { message_thread_id: options.threadId }),
@@ -131,9 +149,10 @@ export function createTelegramHub(options: TelegramHubOptions) {
       method,
       headers: {
         authorization: `Bearer ${options.appKey}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        // fetch sets the multipart content-type itself, with the boundary.
+        ...(body === undefined || body instanceof FormData ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
@@ -162,18 +181,17 @@ export function createTelegramHub(options: TelegramHubOptions) {
     return request<T>("POST", `/v1/bots/${botName(bot)}/${encodeURIComponent(method)}`, params);
   }
 
-  function sendFile(method: "sendPhoto" | "sendDocument", field: "photo" | "document", params: SendFileParams) {
-    return call<TgMessage>(
-      method,
-      {
-        ...chatParams(params),
-        [field]: params.file,
-        ...(params.caption === undefined ? {} : { caption: params.caption }),
-        ...commonParams(params),
-        ...params.extra,
-      },
-      params.bot,
-    );
+  function sendFile(method: "sendPhoto" | "sendVideo" | "sendDocument", field: "photo" | "video" | "document", params: SendFileParams) {
+    const { file } = params;
+    const body = {
+      ...chatParams(params),
+      ...(typeof file === "string" ? { [field]: file } : {}),
+      ...(params.caption === undefined ? {} : { caption: params.caption }),
+      ...commonParams(params),
+      ...params.extra,
+    };
+    if (typeof file === "string") return call<TgMessage>(method, body, params.bot);
+    return request<TgMessage>("POST", `/v1/bots/${botName(params.bot)}/${method}`, uploadForm(body, field, file));
   }
 
   function createPrompt(request_: CreatePromptRequest & { bot?: string }): Promise<PromptCreated> {
@@ -212,6 +230,10 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     sendPhoto(params: SendFileParams): Promise<TgMessage> {
       return sendFile("sendPhoto", "photo", params);
+    },
+
+    sendVideo(params: SendFileParams): Promise<TgMessage> {
+      return sendFile("sendVideo", "video", params);
     },
 
     sendDocument(params: SendFileParams): Promise<TgMessage> {
