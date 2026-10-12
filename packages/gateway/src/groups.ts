@@ -196,6 +196,27 @@ export async function createGroupLink(ctx: HubContext, botName: string, groupKey
   return { url, expiresAt: new Date(expiresAt).toISOString() };
 }
 
+// createForumTopic takes a name of 1-128 characters: https://core.telegram.org/bots/api#createforumtopic
+const MAX_TOPIC_NAME_LENGTH = 128;
+
+/**
+ * Creates the bot's forum topic in the group's chat, for a bot that is already in the group: the automatic creation
+ * only follows a link or a membership change. Also takes over a creation the hub stopped during, which only a person
+ * can check. 409 when the bot already has a topic there, or while another creation is running.
+ */
+export async function addGroupTopic(ctx: HubContext, botName: string, groupKey: string, name: unknown): Promise<{ group: string; chatId: number; thread: number }> {
+  const chatId = requireGroupChat(ctx, groupKey);
+  if (name !== undefined && (typeof name !== "string" || name.length === 0 || name.length > MAX_TOPIC_NAME_LENGTH)) {
+    throw new HttpError(400, `name must be a string of 1 to ${MAX_TOPIC_NAME_LENGTH} characters`);
+  }
+  const current = groupThread(ctx, ctx.config.groups.get(groupKey)!, botName, chatId);
+  if (current) {
+    throw new HttpError(409, `bot ${botName} already has topic ${current.thread} in group ${groupKey} (from the ${current.source === "config" ? "configuration" : "hub's database"})`);
+  }
+  if (!ctx.store.claimGroupTopic(groupKey, botName, chatId, ctx.now(), true)) throw new HttpError(409, `the topic of bot ${botName} in group ${groupKey} is being created`);
+  return { group: groupKey, chatId, thread: await createTopic(ctx, botName, groupKey, chatId, name as string | undefined) };
+}
+
 /** Makes the bot leave the group's chat (leaveChat: https://core.telegram.org/bots/api#leavechat). */
 export async function leaveGroup(ctx: HubContext, botName: string, groupKey: string): Promise<{ group: string; chatId: number }> {
   const chatId = requireGroupChat(ctx, groupKey);
@@ -211,7 +232,7 @@ function membership(row: BotChatRow) {
 /** Why a bot has no topic after the hub tried to create one. */
 function topicError(row: GroupTopicRow | undefined, botName: string): string | undefined {
   if (row?.status === "failed") return row.error ?? undefined;
-  if (row?.status === "interrupted") return `the hub stopped while it was creating the topic: if the group has it, put its id in threads.${botName}`;
+  if (row?.status === "interrupted") return `the hub stopped while it was creating the topic: if the group has it, put its id in threads.${botName}; otherwise run tg-hub groups add-topic`;
   return undefined;
 }
 

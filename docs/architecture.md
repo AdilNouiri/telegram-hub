@@ -114,8 +114,10 @@ the claim with the topic's id or the reason it failed. Any other update, concurr
 restart, finds the claim or the id and does nothing. A claim still present at startup means the
 process stopped during the call; the hub cannot tell whether Telegram created the topic, so it
 marks the claim as interrupted and never retries it by itself, which keeps the guarantee of at most
-one topic. The ids live in the database like linked chat ids, and a configured `threads` entry wins
-over them, so the configuration stays the authority here too.
+one topic; `tg-hub groups add-topic`, run by a person who has looked at the group, takes it over.
+The same command creates the topic of a bot that was in the group before either moment. The ids
+live in the database like linked chat ids, and a configured `threads` entry wins over them, so the
+configuration stays the authority here too.
 
 ### Group administration with the user's account
 

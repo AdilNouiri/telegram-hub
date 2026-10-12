@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { FILE_METHODS, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { RateLimitedError, type HubContext } from "./context.ts";
-import { createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
+import { addGroupTopic, createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
 import { bearerToken, HttpError, isMultipart, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
 import { allowedMethod, botStatus, broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
@@ -130,6 +130,7 @@ async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMe
     if (action === "groups" && group && method === "POST" && parts.length === 6) {
       if (groupAction === "link") return sendJson(res, 200, { ok: true, result: await createGroupLink(ctx, id, group, (await readJsonObject(req)).admin) });
       if (groupAction === "leave") return sendJson(res, 200, { ok: true, result: await leaveGroup(ctx, id, group) });
+      if (groupAction === "topic") return sendJson(res, 200, { ok: true, result: await addGroupTopic(ctx, id, group, (await readJsonObject(req)).name) });
     }
   }
   if (resource === "jobs" && !id && method === "GET") {

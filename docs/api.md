@@ -791,12 +791,15 @@ the call fails like a Bot API call (502, or Telegram's own error code).
 | `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
 | `GET /admin/groups` | the declared groups with the state of their bots, and the groups and channels each bot is in (see below) |
 | `POST /admin/bots/<bot>/groups/<group>/link` | `{ "admin": ["delete_messages", "pin_messages"] }` (optional): a single-use `startgroup` link that adds the bot to a group and links it to `<group>`; answers `{ url, expiresAt }` |
+| `POST /admin/bots/<bot>/groups/<group>/topic` | `{ "name": "Ops" }` (optional, 1 to 128 characters; the bot's name by default): creates the bot's forum topic in the group's chat (`createForumTopic` with the bot's token) and answers `{ group, chatId, thread }`; 409 when the bot already has a topic there or one is being created, or while the group's chat is not known; Telegram's refusal is passed on with its code |
 | `POST /admin/bots/<bot>/groups/<group>/leave` | the bot leaves the group's chat (`leaveChat`); 409 while the group's chat is not known |
 
 The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
 `tg-hub webhook set ops`, `tg-hub queue`, `tg-hub replay --app ops-api`, `tg-hub metrics`,
 `tg-hub groups`, `tg-hub groups add-link ops client --admin delete_messages+pin_messages`,
-`tg-hub groups leave ops client`. How links work: [configuration.md](configuration.md#adding-a-bot-to-a-group-and-learning-its-chat-id).
+`tg-hub groups add-topic ops client --name Ops`, `tg-hub groups leave ops client`. How links work:
+[configuration.md](configuration.md#adding-a-bot-to-a-group-and-learning-its-chat-id); how topics
+are created: [configuration.md](configuration.md#topics-the-hub-creates).
 
 `GET /admin/groups` answers:
 

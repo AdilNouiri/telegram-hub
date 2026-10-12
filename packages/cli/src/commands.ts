@@ -27,6 +27,9 @@ Admin (needs HUB_URL and HUB_ADMIN_KEY)
   groups add-link <bot> <group> [--admin rights]
                                print a single-use link that adds the bot to a group and links it to <group>;
                                rights joined with +, e.g. delete_messages+pin_messages
+  groups add-topic <bot> <group> [--name name]
+                               create the bot's forum topic in the group's chat, for a bot already in it;
+                               named after the bot unless --name is given
   groups leave <bot> <group>   make the bot leave the group's chat
 
 App (needs HUB_URL and HUB_APP_KEY)
@@ -204,12 +207,21 @@ export async function run(args: string[], io: Io): Promise<number> {
         if (settings.length > 0) print(settings.join("\n"));
         return 0;
       }
-      if ((action !== "add-link" && action !== "leave") || !bot || !group) {
-        throw new UsageError("usage: tg-hub groups [add-link <bot> <group> [--admin <rights>] | leave <bot> <group>]");
+      if ((action !== "add-link" && action !== "add-topic" && action !== "leave") || !bot || !group) {
+        throw new UsageError("usage: tg-hub groups [add-link <bot> <group> [--admin <rights>] | add-topic <bot> <group> [--name <name>] | leave <bot> <group>]");
       }
       const path = `/admin/bots/${encodeURIComponent(bot)}/groups/${encodeURIComponent(group)}`;
       if (action === "leave") {
         print(await admin(io, "POST", `${path}/leave`));
+        return 0;
+      }
+      if (action === "add-topic") {
+        const name = flag(rest, "--name");
+        const topic = (await admin(io, "POST", `${path}/topic`, name === undefined ? {} : { name })) as { chatId: number; thread: number };
+        print(
+          `Created topic ${topic.thread} for ${bot} in group ${group} (chat ${topic.chatId}). The hub keeps it in its database; ` +
+            `to keep it in the configuration, add it to groups.${group}.threads (tg-hub groups prints the whole setting):\n  ${JSON.stringify(bot)}: ${topic.thread}`,
+        );
         return 0;
       }
       const rights = flag(rest, "--admin");

@@ -265,13 +265,17 @@ group are the ones its `bots` lists and the ones `tg-hub groups add-link` linked
 
 - **When**: when the add-link `/start` links the group to its chat, and when Telegram reports a
   change of the bot's own membership in the group's chat (`my_chat_member`): the bot is added,
-  promoted to administrator, or given new rights.
+  promoted to administrator, or given new rights. For a bot that is already in the group, run
+  `tg-hub groups add-topic <bot> <group> [--name <name>]`
+  (`POST /admin/bots/<bot>/groups/<group>/topic`): it creates the topic the same way, and refuses
+  (409) when the bot already has one.
 - **Once**: the hub records that it is creating the topic in the same transaction that takes the
   update, and calls Telegram after that transaction commits. An update that arrives while the call
   is running, or once the topic exists, creates nothing; the record is in the database, so this
   also holds across restarts. If the hub stops while the call is running, it cannot know whether
   Telegram created the topic, so it does not try again by itself; `tg-hub groups` says so in
-  `threadError`.
+  `threadError`. Look at the group in Telegram: if the topic is there, put its id in `threads`;
+  otherwise `tg-hub groups add-topic` creates it.
 - **Which chat**: a topic belongs to the chat it was created in, and the hub does not use it in
   another one. If the group's chat changes (a new link, a new `chatId`), the next link or
   membership change in the new chat creates a new topic there.

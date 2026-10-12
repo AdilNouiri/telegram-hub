@@ -65,6 +65,26 @@ describe("tg-hub", () => {
     await assert.rejects(run(["groups", "rename", "notify", "client"], withFetch), UsageError);
   });
 
+  it("groups add-topic asks the hub for the bot's topic, with an optional name", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return Response.json({ ok: true, result: { group: "client", chatId: -1001234567890, thread: 12 } });
+    }) as typeof fetch;
+    const session = io({ HUB_URL: "http://hub.test", HUB_ADMIN_KEY: "admin-key" });
+    const withFetch = { ...session.io, fetch: fakeFetch };
+
+    assert.equal(await run(["groups", "add-topic", "client_notify", "client", "--name", "Client notify"], withFetch), 0);
+    assert.equal(requests[0]!.url, "http://hub.test/admin/bots/client_notify/groups/client/topic");
+    assert.equal(requests[0]!.init.method, "POST");
+    assert.deepEqual(JSON.parse(requests[0]!.init.body as string), { name: "Client notify" });
+    assert.ok(session.lines.join("\n").includes(`"client_notify": 12`), session.lines.join("\n"));
+
+    assert.equal(await run(["groups", "add-topic", "client_notify", "client"], withFetch), 0);
+    assert.deepEqual(JSON.parse(requests[1]!.init.body as string), {});
+    await assert.rejects(run(["groups", "add-topic", "client_notify"], withFetch), UsageError);
+  });
+
   it("groups prints the topics kept only in the hub's database as configuration to paste", async () => {
     const result = {
       groups: [
