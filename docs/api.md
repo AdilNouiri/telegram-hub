@@ -86,13 +86,19 @@ Common fields: `id`, `type`, `bot`, `updateId`, `receivedAt`, `chat`, `from`, `t
 | `type` | fields | origin |
 |---|---|---|
 | `message` | `message`, `text` (text or caption), `files`, `edited`, `replyToMessageId` | message or edited message |
-| `command` | `command` (lowercase, without `/` or `@bot`), `args` (payload for `/start`), `message`, `files`, `edited` | `/command` |
+| `command` | `command` (lowercase, without `/` or `@bot`), `args` (payload for `/start`), `message`, `files`, `edited`, `replyToMessageId` | `/command` |
 | `callback` | `callbackQueryId`, `data`, `messageId`, `callbackQuery` | app button (routed prefix); the app must call `answer` |
 | `answer` | `promptId`, `kind` (`button`/`text`), `option`, `text`, `message`, `files`, `promptMessageId`, `closed`, `metadata` | answer to a prompt; the hub has already answered the click |
 | `member` | `scope` (`bot` = the bot itself added/removed/blocked, `user`), `member`, `oldStatus`, `newStatus`, `change` | `my_chat_member` / `chat_member` |
 
 `files` describes the attachments (`kind`, `fileId`, `fileUniqueId`, `fileSize`, `fileName`,
 `mimeType`); the content is fetched with `hub.downloadFile(fileId)`.
+
+`replyToMessageId` is set on a `message` or `command` event when the message replies to a
+message that the receiving app sent through the hub. A reply that is not a command goes to that
+app whatever the routes say; a command reply goes where the routes send it, and only the app that
+sent the replied-to message gets `replyToMessageId` (see
+[the order of precedence](configuration.md#order-of-precedence)).
 
 ### At-least-once delivery: idempotency
 

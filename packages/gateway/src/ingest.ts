@@ -62,8 +62,9 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
           handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
           return [];
         case "deliver": {
-          const event = buildEvent(botName, update, decision.classified, now, decision.replyToMessageId);
           for (const app of decision.apps) {
+            const replyToMessageId = decision.replyTo?.app === app ? decision.replyTo.messageId : undefined;
+            const event = buildEvent(botName, update, decision.classified, now, replyToMessageId);
             ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
             ctx.metrics.eventsQueued++;
           }

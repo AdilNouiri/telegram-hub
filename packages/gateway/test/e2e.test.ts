@@ -190,6 +190,23 @@ describe("end to end", () => {
     assert.equal(event.type === "message" && event.replyToMessageId, sent.message_id);
   });
 
+  it("routes a command that replies to an app's message by the routes, with replyToMessageId only for the app that sent it", async () => {
+    const sent = await sdk.send({ chatId: OWNER, text: "Reply with a command" });
+    await deliver(messageUpdate("/status", { replyTo: sent.message_id }));
+    assert.equal(app.events.length, 1);
+    const own = app.events[0]!;
+    assert.equal(own.type, "command");
+    assert.equal(own.type === "command" && own.replyToMessageId, sent.message_id);
+
+    const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY, bot: "ops" });
+    const fromOther = await other.send({ chatId: OWNER, text: "Sent by the other app" });
+    await deliver(messageUpdate("/status", { replyTo: fromOther.message_id }));
+    assert.equal(app.events.length, 2, "the /status route still decides: one delivery, to ops");
+    const routed = app.events[1]!;
+    assert.equal(routed.type, "command");
+    assert.equal(routed.type === "command" && routed.replyToMessageId, undefined, "ops did not send the message the command replies to");
+  });
+
   it("splits plain text above 4096 characters and keeps the keyboard on the last part", async () => {
     const text = `${"a".repeat(4000)}\n${"b".repeat(4000)}\n${"c".repeat(100)}`;
     const last = await sdk.send({ chatId: OWNER, text, buttons: [[{ text: "ok", data: "rv:1" }]] });

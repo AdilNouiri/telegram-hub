@@ -156,6 +156,8 @@ export interface CommandEvent extends BaseEvent {
   /** Text after the command; for `/start <payload>` deep links, the payload. */
   args: string;
   files: HubFile[];
+  /** Set when the command replies to a message the receiving app sent through the hub. */
+  replyToMessageId?: number;
 }
 
 export interface CallbackEvent extends BaseEvent {
