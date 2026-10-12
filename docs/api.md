@@ -59,9 +59,11 @@ The hub sends a JSON `POST` to `deliveryUrl` with:
 | `x-hub-event-id` | stable identifier of the event |
 | `x-hub-event-type` | `message`, `command`, `callback`, `answer` or `member` |
 
-Any 2xx response counts as an acknowledgement; otherwise the hub retries (exponential backoff), then
-moves the event to the dead letters. The SDK verifies the signature **on the raw body** and rejects a
-timestamp more than 5 minutes away (`toleranceSeconds`).
+Any 2xx response within `deliveryTimeoutMs` counts as an acknowledgement; otherwise the hub retries
+(exponential backoff), then moves the event to the dead letters (see
+[Answer within `deliveryTimeoutMs`](#answer-within-deliverytimeoutms)). Before it acts on a delivery,
+a receiver checks the signature **on the raw body** and the timestamp
+([Verifying a delivery](#verifying-a-delivery)); the SDK does both.
 
 ```ts
 import { nodeHandler, expressHandler, fetchHandler } from "@telegram-hub/sdk";
@@ -78,6 +80,25 @@ export const POST = fetchHandler({ signingSecret }, onEvent);
 
 The handler answers 200 when `onEvent` finishes, 401 if the signature is wrong, and 500 if
 `onEvent` throws an error (the hub will retry). `express.raw`: https://expressjs.com/en/api/express/
+
+### Verifying a delivery
+
+Every receiver must check each delivery before it acts on it, and answer 401 when a check fails:
+
+1. **Signature.** Compute the HMAC-SHA256 of `<x-hub-timestamp>.<raw body>` with the app's signing
+   secret, and compare its hexadecimal form, in constant time, with the part of `x-hub-signature`
+   after `v1=`. Use the body bytes exactly as received: parsing the JSON and serialising it again
+   changes the bytes, and the check then fails.
+2. **Timestamp, 300 seconds.** Refuse the delivery when `x-hub-timestamp` is more than 300 seconds
+   before or after the receiver's own clock. The signature proves that the hub wrote the request,
+   but not when: without this check, anyone who captured one delivery could send it again at any
+   later time, and it would still verify.
+
+The SDK applies both rules in `verifyAndParse` and in its handlers (`toleranceSeconds`, 300 by
+default); a receiver written without the SDK must apply them itself. The hub signs each attempt
+at the moment it sends it, so a retry, or a dead letter replayed days later, still carries a
+current timestamp. A receiver that refuses fresh deliveries because of the timestamp has a clock
+that is off: keep it synchronised (NTP).
 
 ### Event types
 
@@ -101,6 +122,325 @@ app whatever the routes say; a command reply goes where the routes send it, and 
 sent the replied-to message gets `replyToMessageId` (see
 [the order of precedence](configuration.md#order-of-precedence)).
 
+### Event examples
+
+Complete bodies as the hub delivers them, recorded on 2026-10-12 from the hub running against a
+local fake Bot API. The ids, names and file ids are placeholders, and the order of the fields in a
+real body can differ.
+
+#### `message`
+
+Alice replies with a photo and a caption to message 100, which the app sent, so the event goes to
+that app with `replyToMessageId`. `text` holds the caption, and `files` the largest size of the
+photo.
+
+```json
+{
+  "id": "ops:815000101",
+  "type": "message",
+  "bot": "ops",
+  "updateId": 815000101,
+  "receivedAt": "2026-10-12T05:30:03.140Z",
+  "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+  "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+  "edited": false,
+  "message": {
+    "message_id": 102,
+    "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+    "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+    "date": 1791783001,
+    "reply_to_message": {
+      "message_id": 100,
+      "from": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+      "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+      "date": 1791783000,
+      "text": "Invoice 42 is ready. Reply with the signed copy."
+    },
+    "photo": [
+      {
+        "file_id": "AgACAgIAAxkBAAIB-example-photo-small",
+        "file_unique_id": "AQADexample-small",
+        "file_size": 1480,
+        "width": 90,
+        "height": 68
+      },
+      {
+        "file_id": "AgACAgIAAxkBAAIB-example-photo-large",
+        "file_unique_id": "AQADexample-large",
+        "file_size": 182340,
+        "width": 1280,
+        "height": 960
+      }
+    ],
+    "caption": "Signed copy"
+  },
+  "files": [
+    {
+      "kind": "photo",
+      "fileId": "AgACAgIAAxkBAAIB-example-photo-large",
+      "fileUniqueId": "AQADexample-large",
+      "fileSize": 182340
+    }
+  ],
+  "text": "Signed copy",
+  "replyToMessageId": 100,
+  "update": {
+    "update_id": 815000101,
+    "message": {
+      "message_id": 102,
+      "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+      "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+      "date": 1791783001,
+      "reply_to_message": {
+        "message_id": 100,
+        "from": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+        "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+        "date": 1791783000,
+        "text": "Invoice 42 is ready. Reply with the signed copy."
+      },
+      "photo": [
+        {
+          "file_id": "AgACAgIAAxkBAAIB-example-photo-small",
+          "file_unique_id": "AQADexample-small",
+          "file_size": 1480,
+          "width": 90,
+          "height": 68
+        },
+        {
+          "file_id": "AgACAgIAAxkBAAIB-example-photo-large",
+          "file_unique_id": "AQADexample-large",
+          "file_size": 182340,
+          "width": 1280,
+          "height": 960
+        }
+      ],
+      "caption": "Signed copy"
+    }
+  }
+}
+```
+
+#### `command`
+
+`/deploy web` in topic 42 of a forum supergroup, routed by
+`{ "command": "deploy", "app": "ops-api" }`.
+
+```json
+{
+  "id": "ops:815000102",
+  "type": "command",
+  "bot": "ops",
+  "updateId": 815000102,
+  "receivedAt": "2026-10-12T05:30:03.141Z",
+  "chat": { "id": -1001234567890, "title": "Ops team", "type": "supergroup", "is_forum": true },
+  "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+  "threadId": 42,
+  "edited": false,
+  "message": {
+    "message_id": 3071,
+    "message_thread_id": 42,
+    "is_topic_message": true,
+    "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+    "chat": {
+      "id": -1001234567890,
+      "title": "Ops team",
+      "type": "supergroup",
+      "is_forum": true
+    },
+    "date": 1791783002,
+    "text": "/deploy web",
+    "entities": [{ "type": "bot_command", "offset": 0, "length": 7 }]
+  },
+  "files": [],
+  "command": "deploy",
+  "args": "web",
+  "update": {
+    "update_id": 815000102,
+    "message": {
+      "message_id": 3071,
+      "message_thread_id": 42,
+      "is_topic_message": true,
+      "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+      "chat": {
+        "id": -1001234567890,
+        "title": "Ops team",
+        "type": "supergroup",
+        "is_forum": true
+      },
+      "date": 1791783002,
+      "text": "/deploy web",
+      "entities": [{ "type": "bot_command", "offset": 0, "length": 7 }]
+    }
+  }
+}
+```
+
+#### `callback`
+
+A press on the app's own button `rv:ok:42`, routed by `{ "callbackPrefix": "rv", "app": "ops-api" }`.
+The app answers it with `hub.answer({ callbackQueryId })`.
+
+```json
+{
+  "id": "ops:815000103",
+  "type": "callback",
+  "bot": "ops",
+  "updateId": 815000103,
+  "receivedAt": "2026-10-12T05:30:03.142Z",
+  "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+  "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+  "callbackQueryId": "4382109876543210001",
+  "data": "rv:ok:42",
+  "callbackQuery": {
+    "id": "4382109876543210001",
+    "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+    "message": {
+      "message_id": 100,
+      "from": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+      "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+      "date": 1791783000,
+      "text": "Invoice 42 is ready. Reply with the signed copy.",
+      "reply_markup": {
+        "inline_keyboard": [[{ "text": "Approve", "callback_data": "rv:ok:42" }]]
+      }
+    },
+    "chat_instance": "-5214398765432100001",
+    "data": "rv:ok:42"
+  },
+  "messageId": 100,
+  "update": {
+    "update_id": 815000103,
+    "callback_query": {
+      "id": "4382109876543210001",
+      "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+      "message": {
+        "message_id": 100,
+        "from": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+        "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+        "date": 1791783000,
+        "text": "Invoice 42 is ready. Reply with the signed copy.",
+        "reply_markup": {
+          "inline_keyboard": [[{ "text": "Approve", "callback_data": "rv:ok:42" }]]
+        }
+      },
+      "chat_instance": "-5214398765432100001",
+      "data": "rv:ok:42"
+    }
+  }
+}
+```
+
+#### `answer`
+
+A press on "Deploy" in a prompt created with
+`options: [[{ label: "Deploy", value: "deploy", terminal: true }, { label: "Cancel", value: "cancel", terminal: true }]]`
+and `metadata: { service: "web", release: "2026.10.12" }`. The hub has already answered the click
+and closed the prompt (`closed: true`). An answer to a text prompt has `kind: "text"` and no
+`option`; it carries `text`, `message` (the user's reply) and that message's `files`.
+
+```json
+{
+  "id": "ops:815000104",
+  "type": "answer",
+  "bot": "ops",
+  "updateId": 815000104,
+  "receivedAt": "2026-10-12T05:30:03.143Z",
+  "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+  "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+  "promptId": "o77TvIfliXvs",
+  "promptMessageId": 101,
+  "kind": "button",
+  "option": { "index": 0, "label": "Deploy", "value": "deploy", "terminal": true },
+  "closed": true,
+  "files": [],
+  "metadata": { "service": "web", "release": "2026.10.12" },
+  "update": {
+    "update_id": 815000104,
+    "callback_query": {
+      "id": "4382109876543210002",
+      "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+      "message": {
+        "message_id": 101,
+        "from": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+        "chat": { "id": 123456789, "first_name": "Alice", "type": "private" },
+        "date": 1791783000,
+        "text": "Deploy web to production?",
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              { "text": "Deploy", "callback_data": "h:o77TvIfliXvs:1:0" },
+              { "text": "Cancel", "callback_data": "h:o77TvIfliXvs:1:1" }
+            ]
+          ]
+        }
+      },
+      "chat_instance": "-5214398765432100001",
+      "data": "h:o77TvIfliXvs:1:0"
+    }
+  }
+}
+```
+
+#### `member`
+
+Alice adds the bot itself (`scope: "bot"`) to the supergroup. A `chat_member` update, about
+another user, gives `scope: "user"`.
+
+```json
+{
+  "id": "ops:815000105",
+  "type": "member",
+  "bot": "ops",
+  "updateId": 815000105,
+  "receivedAt": "2026-10-12T05:30:03.144Z",
+  "chat": { "id": -1001234567890, "title": "Ops team", "type": "supergroup", "is_forum": true },
+  "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+  "scope": "bot",
+  "member": { "id": 1000000001, "is_bot": true, "first_name": "Ops" },
+  "oldStatus": "left",
+  "newStatus": "member",
+  "change": {
+    "chat": {
+      "id": -1001234567890,
+      "title": "Ops team",
+      "type": "supergroup",
+      "is_forum": true
+    },
+    "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+    "date": 1791783005,
+    "old_chat_member": {
+      "status": "left",
+      "user": { "id": 1000000001, "is_bot": true, "first_name": "Ops" }
+    },
+    "new_chat_member": {
+      "status": "member",
+      "user": { "id": 1000000001, "is_bot": true, "first_name": "Ops" }
+    }
+  },
+  "update": {
+    "update_id": 815000105,
+    "my_chat_member": {
+      "chat": {
+        "id": -1001234567890,
+        "title": "Ops team",
+        "type": "supergroup",
+        "is_forum": true
+      },
+      "from": { "id": 123456789, "is_bot": false, "first_name": "Alice" },
+      "date": 1791783005,
+      "old_chat_member": {
+        "status": "left",
+        "user": { "id": 1000000001, "is_bot": true, "first_name": "Ops" }
+      },
+      "new_chat_member": {
+        "status": "member",
+        "user": { "id": 1000000001, "is_bot": true, "first_name": "Ops" }
+      }
+    }
+  }
+}
+```
+
 ### At-least-once delivery: idempotency
 
 The same event can arrive twice (a response lost between the app and the hub is enough).
@@ -114,6 +454,56 @@ the next. For an action that must happen only once (billing, publishing):
 - on the hub side, a terminal click closes the prompt atomically: a double click produces
   only one `answer` event (duplicate updates and duplicate `callback_query.id` are also
   dropped).
+
+### Answer within `deliveryTimeoutMs`
+
+The hub waits at most `deliveryTimeoutMs` for the answer to a delivery: 10 seconds by default
+(`options` in the [configuration](configuration.md#reference)). The SDK handlers answer only when
+`onEvent` has finished, so `onEvent` must finish within that time. When the answer comes later, or
+not at all, the hub counts the attempt as failed, even if the app went on and did the work:
+
+- **the event comes again** (at-least-once delivery). The hub retries after about 2 s, 4 s, 8 s…
+  (`retryBaseMs`, doubled at each attempt up to `retryMaxMs`, ±20%), and after
+  `maxDeliveryAttempts` attempts (10) the event becomes a dead letter;
+- **the chat's later events wait**. The hub delivers the events of one app, bot and chat one at a
+  time and in order, so they stay queued until this event is acknowledged or becomes a dead
+  letter. With the default settings, an event whose handler is always too slow holds its chat for
+  about 19 minutes: 17 minutes of retry delays and ten timeouts of 10 seconds.
+
+Keep the handler short. Work that can take longer, such as Telegram calls, an external API or a
+slow query, belongs in the background.
+
+### Answering at once and processing in the background
+
+The pattern that fits both the time limit and at-least-once delivery:
+
+1. verify the delivery (the SDK handlers do it);
+2. deduplicate on `event.id`, which stays the same across the deliveries of one update;
+3. answer 200 at once;
+4. process the event in the background.
+
+```ts
+import { createServer } from "node:http";
+import { memoryIdempotencyStore, nodeHandler, runOnce, type HubEvent } from "@telegram-hub/sdk";
+
+const handled = memoryIdempotencyStore();
+
+createServer(nodeHandler({ signingSecret }, (event) => {
+  // Not awaited: the handler answers 200 as soon as this function returns.
+  void runOnce(handled, event.id, () => handleEvent(event)).catch((error) => console.error("event failed", event.id, error));
+})).listen(3000);
+
+async function handleEvent(event: HubEvent): Promise<void> {
+  // the slow work: Telegram calls, database writes, external APIs
+}
+```
+
+Once the app has answered 200, the hub does not send the event again. An event whose background
+processing fails, or is cut short by a restart, is then lost unless the app kept it. When losing
+an event matters, store it before answering: insert it into the app's own database, in a table
+with a unique key on `event.id` so that a redelivery inserts nothing, answer 200, and let a worker
+process the stored events. `memoryIdempotencyStore` only deduplicates within one running process
+(see [above](#at-least-once-delivery-idempotency)).
 
 ## Prompts: action messages
 
@@ -150,6 +540,62 @@ await hub.closePrompt(promptId, { text: "Published" });
 - `askText` / `input: { placeholder }` sends a ForceReply; the user's reply to
   that message arrives as an `answer` of `kind: "text"`.
 - Expired prompt: the click receives "This question has expired."; the hub removes the buttons.
+
+### Prompt request body
+
+`POST /v1/bots/<bot>/prompts` takes this JSON body, and `hub.prompt()` sends the same fields. An
+example with every field:
+
+```json
+{
+  "chatId": -1001234567890,
+  "threadId": 42,
+  "text": "Deploy <b>web</b> to production?",
+  "parseMode": "HTML",
+  "options": [
+    [{ "label": "Deploy", "value": "deploy", "terminal": true, "role": "admin" }, { "label": "Cancel", "value": "cancel", "terminal": true }],
+    [{ "label": "Changelog", "url": "https://example.com/changelog" }]
+  ],
+  "mode": "persistent",
+  "ttlSeconds": 3600,
+  "role": "ops",
+  "silent": true,
+  "replyToMessageId": 3071,
+  "metadata": { "service": "web", "release": "2026.10.12" }
+}
+```
+
+A text prompt gives `input` instead of `options`:
+
+```json
+{ "chatId": 123456789, "text": "Which version should go out?", "input": { "placeholder": "for example 2026.10.12" }, "ttlSeconds": 900 }
+```
+
+| field | required | meaning |
+|---|---|---|
+| `chatId` or `group` | exactly one | the chat: a chat id (a decimal string counts as the number), or the key of a [named group](#sending-to-a-named-group); the chat must pass the bot's access lists (403) |
+| `text` | yes | the message text; empty or whitespace-only text is refused |
+| `options` or `input` | exactly one | `options`: the buttons, as a list (one button per row) or a list of rows, 100 at most; `input: { placeholder? }`: ask for a free-text reply (ForceReply), with the placeholder cut to 64 characters |
+| `parseMode` | no | `"HTML"`, `"MarkdownV2"` or `"Markdown"`; plain text without it |
+| `threadId` | no | forum topic (`message_thread_id`) |
+| `mode` | no | `"once"` (default): the first answer closes the prompt; `"persistent"`: it stays open until a terminal option, `closePrompt` or the TTL |
+| `ttlSeconds` | no | lifetime in seconds: `options.promptTtlSeconds` by default (24 hours); a value above `options.maxPromptTtlSeconds` (7 days) is reduced to it |
+| `role` | no | a role of the bot (`roles` in the configuration) that the user needs to answer at all |
+| `silent` | no | `true` sends the message without a notification (`disable_notification`) |
+| `replyToMessageId` | no | the prompt replies to this message |
+| `metadata` | no | any JSON value, returned unchanged in every `answer` event |
+
+An option is `{ label, value?, terminal?, role?, url? }`: `label` is the button text (not empty);
+`value` is what the `answer` event reports (the label by default); `terminal: true` closes a
+persistent prompt; `role` adds a role requirement for that button; `url` makes a link button,
+which produces no event. An unknown role, an empty label or an invalid `mode` is refused (400), and
+so is a prompt from an app without a `deliveryUrl`, since that app could not receive the answers.
+
+The response gives the prompt's id, its message and its expiry:
+
+```json
+{ "ok": true, "result": { "promptId": "2D8glHLESaDJ", "messageId": 100, "chatId": -1001234567890, "expiresAt": "2026-10-12T07:01:00.672Z" } }
+```
 
 ## Broadcast
 
@@ -214,7 +660,7 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 | method and path | purpose |
 |---|---|
 | `POST /v1/bots/<bot>/<method>` | Bot API call (JSON, or `multipart/form-data` to upload a file: see [Uploading files](#uploading-files)); allowed methods: `sendMessage`, `editMessageText`, `editMessageCaption`, `editMessageReplyMarkup`, `editMessageMedia`, `answerCallbackQuery`, `sendPhoto`, `sendDocument`, `sendVideo`, `sendAudio`, `sendVoice`, `sendAnimation`, `sendMediaGroup`, `sendLocation`, `sendChatAction`, `copyMessage`, `forwardMessage`, `deleteMessage`, `pinChatMessage`, `unpinChatMessage`, `getChat`, plus `options.extraMethods` |
-| `POST /v1/bots/<bot>/prompts` | create a prompt (body: see `prompt()`) |
+| `POST /v1/bots/<bot>/prompts` | create a prompt (body: [Prompt request body](#prompt-request-body)) |
 | `GET /v1/prompts/<id>` | state of one of the app's prompts |
 | `PATCH /v1/prompts/<id>` | `{ text?, parseMode?, options? }` |
 | `POST /v1/prompts/<id>/close` | `{ text?, parseMode? }` |
