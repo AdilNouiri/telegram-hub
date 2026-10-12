@@ -1,12 +1,12 @@
 # SDK and HTTP API
 
-The SDK (`@telegram-hub/sdk`) is a thin layer on top of the HTTP API; an app written in
+The SDK (`@adilnouiri/telegram-hub-sdk`) is a thin layer on top of the HTTP API; an app written in
 another language can call the API directly (last part of this document).
 
 ## The client
 
 ```ts
-import { createTelegramHub } from "@telegram-hub/sdk";
+import { createTelegramHub } from "@adilnouiri/telegram-hub-sdk";
 
 const hub = createTelegramHub({
   url: "https://hub.example.com",          // address of the hub
@@ -72,7 +72,7 @@ a receiver checks the signature **on the raw body** and the timestamp
 ([Verifying a delivery](#verifying-a-delivery)); the SDK does both.
 
 ```ts
-import { nodeHandler, expressHandler, fetchHandler } from "@telegram-hub/sdk";
+import { nodeHandler, expressHandler, fetchHandler } from "@adilnouiri/telegram-hub-sdk";
 
 // node:http
 http.createServer(nodeHandler({ signingSecret }, onEvent));
@@ -490,7 +490,7 @@ The pattern that fits both the time limit and at-least-once delivery:
 
 ```ts
 import { createServer } from "node:http";
-import { memoryIdempotencyStore, nodeHandler, runOnce, type HubEvent } from "@telegram-hub/sdk";
+import { memoryIdempotencyStore, nodeHandler, runOnce, type HubEvent } from "@adilnouiri/telegram-hub-sdk";
 
 const handled = memoryIdempotencyStore();
 
@@ -621,7 +621,7 @@ are reported as `failed` without a retry.
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
 // telegram-hub.provider.ts
-import { createTelegramHub, type TelegramHub } from "@telegram-hub/sdk";
+import { createTelegramHub, type TelegramHub } from "@adilnouiri/telegram-hub-sdk";
 export const TELEGRAM_HUB = Symbol("TELEGRAM_HUB");
 export const telegramHubProvider = {
   provide: TELEGRAM_HUB,
@@ -632,7 +632,7 @@ export const telegramHubProvider = {
 // telegram-events.controller.ts
 import { Controller, HttpCode, Inject, Post, Req, UnauthorizedException, type RawBodyRequest } from "@nestjs/common";
 import type { Request } from "express";
-import { HubSignatureError, type HubEvent, type TelegramHub } from "@telegram-hub/sdk";
+import { HubSignatureError, type HubEvent, type TelegramHub } from "@adilnouiri/telegram-hub-sdk";
 
 @Controller("telegram")
 export class TelegramEventsController {

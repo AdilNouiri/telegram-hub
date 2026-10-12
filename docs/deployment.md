@@ -133,6 +133,43 @@ a few MB, since the history is purged after `retentionDays`.
 Apps on Railway talk to the hub through its public domain (or Railway's private network if the
 hub is in the same project); they can have as many replicas as needed.
 
+## The SDK package
+
+The SDK is the private npm package `@adilnouiri/telegram-hub-sdk`, published on GitHub Packages
+(https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry).
+Every app installs the same package; there is nothing to publish per app.
+
+### Installing it in an app
+
+GitHub Packages only accepts a personal access token (classic) to install a package, with at
+least the `read:packages` scope. Create one with only that scope for the builds of the apps.
+
+1. Add an `.npmrc` next to the app's `package.json`. It holds no secret and is committed:
+
+   ```
+   @adilnouiri:registry=https://npm.pkg.github.com
+   //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+   ```
+
+   npm replaces `${NODE_AUTH_TOKEN}` with the environment variable of that name.
+2. With the token in `NODE_AUTH_TOKEN`, run `npm install @adilnouiri/telegram-hub-sdk`.
+3. Give the token, in `NODE_AUTH_TOKEN`, to every place that runs `npm ci` for the app:
+   - **Railway**: a service variable. A Dockerfile build sees it only if the stage that runs
+     `npm ci` declares `ARG NODE_AUTH_TOKEN` (https://docs.railway.com/builds/dockerfiles).
+     Declare it in a build stage, not in the final stage, so that the image does not carry it.
+   - **GitHub Actions of another repository**: a repository secret holding the token. Or, in the
+     package settings under "Manage Actions access", add that repository with the Read role and
+     use `secrets.GITHUB_TOKEN`
+     (https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility).
+
+### Publishing a new version
+
+1. Raise `version` in `packages/sdk/package.json`, and the exact version that the gateway, the CLI
+   and `examples/basic-app` depend on; merge.
+2. Push a tag `sdk-v<version>` on the merge commit. The "Publish SDK" workflow
+   (`.github/workflows/publish-sdk.yml`) refuses a tag that does not match the version, runs
+   `npm run check` and publishes with the workflow's `GITHUB_TOKEN`.
+
 ## Backup
 
 The useful state is in the SQLite file (WAL mode). Consistent hot copy:

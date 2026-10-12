@@ -1,6 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { UPDATE_KINDS, type UpdateKind } from "@telegram-hub/sdk";
+import { UPDATE_KINDS, type UpdateKind } from "@adilnouiri/telegram-hub-sdk";
 
 export interface Access {
   chats?: number[];

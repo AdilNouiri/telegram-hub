@@ -1,9 +1,12 @@
 {
-  "name": "@telegram-hub/sdk",
+  "name": "@adilnouiri/telegram-hub-sdk",
   "version": "0.1.0",
-  "private": true,
   "description": "Client and webhook receiver for apps talking to a Telegram Hub gateway",
   "license": "UNLICENSED",
+  "repository": "https://github.com/AdilNouiri/telegram-hub",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"

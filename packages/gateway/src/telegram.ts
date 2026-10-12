@@ -1,4 +1,4 @@
-import { FILE_METHODS } from "@telegram-hub/sdk";
+import { FILE_METHODS } from "@adilnouiri/telegram-hub-sdk";
 
 /** Error returned by the Bot API (`ok: false`). https://core.telegram.org/bots/api#making-requests */
 export class TelegramError extends Error {

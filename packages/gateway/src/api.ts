@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { FILE_METHODS, type TgUpdate } from "@telegram-hub/sdk";
+import { FILE_METHODS, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { RateLimitedError, type HubContext } from "./context.ts";
 import { createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { verifySignature } from "@telegram-hub/sdk";
+import { verifySignature } from "@adilnouiri/telegram-hub-sdk";
 import { backoffMs } from "../src/queue.ts";
 import { ADMIN_KEY, baseConfig, messageUpdate, SIGNING_SECRET, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 

@@ -4,7 +4,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { createTelegramHub, HubApiError, nodeHandler, type AnswerEvent, type HubEvent, type TelegramHub } from "@telegram-hub/sdk";
+import { createTelegramHub, HubApiError, nodeHandler, type AnswerEvent, type HubEvent, type TelegramHub } from "@adilnouiri/telegram-hub-sdk";
 import { MAX_BODY_BYTES, MAX_UPLOAD_BYTES } from "../src/http.ts";
 import {
   ADMIN_KEY,
