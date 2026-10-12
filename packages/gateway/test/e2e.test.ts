@@ -154,6 +154,24 @@ describe("end to end", () => {
     await assert.rejects(bad.send({ chatId: OWNER, text: "x" }), (error: HubApiError) => error.status === 401);
   });
 
+  it("accepts a chat id given as a decimal string, and still refuses usernames and chats outside the access list", async () => {
+    await sdk.send({ chatId: String(GROUP), text: "chat id read from an environment variable" });
+    assert.equal(telegram.callsTo("sendMessage")[0]!.params.chat_id, GROUP, "Telegram receives the number");
+    const prompt = await sdk.ask({ chatId: String(OWNER), text: "Ok?", options: ["Yes"] });
+    assert.equal(prompt.chatId, OWNER);
+    assert.equal(telegram.callsTo("sendMessage")[1]!.params.chat_id, OWNER);
+    const started = await sdk.broadcast({ chatIds: [String(MEMBER)], params: { text: "Maintenance at 23:30" } });
+    await hub.drain();
+    assert.deepEqual((await sdk.getBroadcast(started.broadcastId)).results.map((result) => [result.chatId, result.status]), [[MEMBER, "sent"]]);
+    assert.equal(telegram.callsTo("sendMessage")[2]!.params.chat_id, MEMBER);
+
+    for (const chatId of ["@some_channel", "12abc", String(STRANGER)]) {
+      await assert.rejects(sdk.send({ chatId, text: "x" }), (error: HubApiError) => error.status === 403);
+      await assert.rejects(sdk.ask({ chatId, text: "x", options: ["Yes"] }), (error: HubApiError) => error.status === 403);
+    }
+    assert.equal(telegram.callsTo("sendMessage").length, 3, "nothing refused reached Telegram");
+  });
+
   it("routes an app's own button presses to it by callback prefix", async () => {
     await pressAndDrain("rv:approve:1", {});
     const event = app.events[0]!;

@@ -127,7 +127,10 @@ and reaches no app, whatever the access lists say.
   (being in either list is enough). If both are present, both conditions
   apply.
 - The same bot `access` limits **sends**: an app can only write to the listed chats
-  (and to the private conversations of the listed users).
+  (and to the private conversations of the listed users). A chat id can be a number or a
+  decimal string such as `"-1001234567890"`, as an app reads it from an environment variable:
+  the hub turns the string into a number before this check and before sending. An `@username`
+  never matches the lists, so a bot that has access lists refuses it (403).
 - Prompt buttons can require a role (`role` on the option or on the prompt): useful
   to reserve a billable action for an administrator.
 

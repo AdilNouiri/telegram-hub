@@ -4,7 +4,7 @@ import { callTelegram, type HubContext } from "./context.ts";
 import { baseEvent, extractFiles, type Classified } from "./events.ts";
 import { requireGroupChat } from "./groups.ts";
 import { HttpError } from "./http.ts";
-import { checkOutboundChat, requireText } from "./outbound.ts";
+import { checkOutboundChat, numericChatId, requireText } from "./outbound.ts";
 import { recordSentMessages } from "./queue.ts";
 import { hasRole, promptCallbackData } from "./router.ts";
 import type { PromptRow, StoredOption } from "./store.ts";
@@ -88,6 +88,7 @@ export async function createPrompt(ctx: HubContext, app: string, botName: string
     chatId = requireGroupChat(ctx, request.group);
   }
   if (typeof chatId !== "number" && typeof chatId !== "string") throw new HttpError(400, "chatId or group is required");
+  chatId = numericChatId(chatId);
   checkOutboundChat(bot, chatId);
   requireText(request.text, "text");
   const mode = request.mode ?? "once";

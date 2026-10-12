@@ -45,6 +45,16 @@ export function allowedMethod(config: HubConfig, name: string): string | undefin
   return [...DEFAULT_METHODS, ...config.options.extraMethods].find((method) => method.toLowerCase() === lower);
 }
 
+/**
+ * Turns a chat id given as a decimal string, as apps read it from an environment variable, into
+ * the number the access lists hold. Anything else, such as an @username, is returned unchanged.
+ */
+export function numericChatId(chatId: unknown): unknown {
+  if (typeof chatId !== "string" || !/^-?\d+$/.test(chatId)) return chatId;
+  const number = Number(chatId);
+  return Number.isSafeInteger(number) ? number : chatId;
+}
+
 /** Rejects a chat outside the bot's `access` lists, when the bot has any. */
 export function checkOutboundChat(bot: BotConfig, chatId: unknown): void {
   const access = bot.access;
@@ -87,9 +97,12 @@ function checkCallbackData(bot: BotConfig, app: string, replyMarkup: unknown): v
   }
 }
 
-/** Checks an app's Bot API call before it reaches Telegram. */
+/** Checks an app's Bot API call before it reaches Telegram; a decimal string `chat_id` becomes a number first. */
 export function validateParams(bot: BotConfig, app: string, method: string, params: Record<string, unknown>): void {
-  if (params.chat_id !== undefined) checkOutboundChat(bot, params.chat_id);
+  if (params.chat_id !== undefined) {
+    params.chat_id = numericChatId(params.chat_id);
+    checkOutboundChat(bot, params.chat_id);
+  }
   if (method === "sendMessage" || method === "editMessageText") requireText(params.text, "text");
   if (params.caption !== undefined) requireText(params.caption, "caption");
   if (Array.isArray(params.media)) {
