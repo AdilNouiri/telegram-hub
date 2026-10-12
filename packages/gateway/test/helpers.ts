@@ -18,16 +18,23 @@ async function listen(server: Server): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-async function body(req: IncomingMessage): Promise<string> {
+async function rawBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+}
+
+async function body(req: IncomingMessage): Promise<string> {
+  return (await rawBody(req)).toString("utf8");
 }
 
 export interface TelegramCall {
   token: string;
   method: string;
+  /** JSON parameters, or the text fields of a multipart/form-data request. */
   params: Record<string, unknown>;
+  /** The files of a multipart/form-data request, by field name. */
+  files?: Record<string, { name: string; bytes: Buffer }>;
 }
 
 /** Local stand-in for the Bot API: records calls, answers with plausible results, can inject errors. */
@@ -35,6 +42,7 @@ export async function startFakeTelegram() {
   const calls: TelegramCall[] = [];
   const pendingUpdates: TgUpdate[] = [];
   const failures = new Map<string, { error_code: number; description: string; retry_after?: number }[]>();
+  let webhookInfo: Record<string, unknown> = { url: "", pending_update_count: 0 };
   let nextMessageId = 100;
   const server = createServer(async (req, res) => {
     const url = req.url ?? "";
@@ -45,14 +53,26 @@ export async function startFakeTelegram() {
       return;
     }
     const match = /^\/bot([^/]+)\/(\w+)$/.exec(url);
-    const text = await body(req);
+    const raw = await rawBody(req);
     if (!match) {
       res.writeHead(404).end();
       return;
     }
     const [, token = "", method = ""] = match;
-    const params = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-    calls.push({ token, method, params });
+    const contentType = req.headers["content-type"] ?? "";
+    let params: Record<string, unknown> = {};
+    if (contentType.startsWith("multipart/form-data")) {
+      const form = await new Request("http://telegram.test/", { method: "POST", headers: { "content-type": contentType }, body: raw }).formData();
+      const files: NonNullable<TelegramCall["files"]> = {};
+      for (const [key, value] of form) {
+        if (typeof value === "string") params[key] = value;
+        else files[key] = { name: value.name, bytes: Buffer.from(await value.arrayBuffer()) };
+      }
+      calls.push({ token, method, params, files });
+    } else {
+      if (raw.length > 0) params = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+      calls.push({ token, method, params });
+    }
     const reply = (payload: unknown) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(payload));
@@ -62,14 +82,15 @@ export async function startFakeTelegram() {
       const { retry_after, ...rest } = failure;
       return reply({ ok: false, ...rest, ...(retry_after === undefined ? {} : { parameters: { retry_after } }) });
     }
-    const chatId = params.chat_id as number;
+    // Telegram answers with a numeric chat id even when the request gave a string, as multipart fields always are.
+    const chatId = typeof params.chat_id === "string" && /^-?\d+$/.test(params.chat_id) ? Number(params.chat_id) : (params.chat_id as number);
     const chat = { id: chatId, type: typeof chatId === "number" && chatId < 0 ? "supergroup" : "private" };
     const message = () => ({ message_id: nextMessageId++, chat, date: Math.floor(Date.now() / 1000), text: params.text });
     switch (method) {
       case "getMe":
         return reply({ ok: true, result: { id: 1, is_bot: true, first_name: "Hub test", username: "hub_test_bot" } });
       case "getWebhookInfo":
-        return reply({ ok: true, result: { url: "", pending_update_count: 0 } });
+        return reply({ ok: true, result: webhookInfo });
       case "getUpdates": {
         const offset = Number(params.offset ?? 0);
         const deadline = Date.now() + Math.min(Number(params.timeout ?? 0) * 1000, 200);
@@ -96,6 +117,10 @@ export async function startFakeTelegram() {
     /** Makes the next call(s) to `method` fail with these errors, in order. */
     failNext(method: string, ...errors: { error_code: number; description: string; retry_after?: number }[]) {
       failures.set(method, [...(failures.get(method) ?? []), ...errors]);
+    },
+    /** Replaces what getWebhookInfo answers. */
+    setWebhookInfo(info: Record<string, unknown>) {
+      webhookInfo = info;
     },
     callsTo(method: string) {
       return calls.filter((call) => call.method === method);

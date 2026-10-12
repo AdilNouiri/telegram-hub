@@ -1,3 +1,5 @@
+import { FILE_METHODS } from "@telegram-hub/sdk";
+
 /** Error returned by the Bot API (`ok: false`). https://core.telegram.org/bots/api#making-requests */
 export class TelegramError extends Error {
   override readonly name = "TelegramError";
@@ -23,26 +25,30 @@ export interface TelegramClient {
   fetchFile(filePath: string): Promise<Response>;
 }
 
-export function createTelegramClient(token: string, apiBase: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000): TelegramClient {
+/** A JSON body, or multipart/form-data when a parameter is a file; in a form, Telegram takes objects as JSON strings. */
+function requestBody(params: Record<string, unknown>): { headers?: Record<string, string>; body: string | FormData } {
+  if (!Object.values(params).some((value) => value instanceof Blob)) return { headers: { "content-type": "application/json" }, body: JSON.stringify(params) };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(params)) form.append(key, value instanceof Blob || typeof value === "string" ? value : JSON.stringify(value));
+  return { body: form };
+}
+
+export function createTelegramClient(token: string, apiBase: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000, fileTimeoutMs = 60_000): TelegramClient {
   const base = apiBase.replace(/\/+$/, "");
   return {
     async call<T>(method: string, params: Record<string, unknown> = {}, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
       // Each call releases its timer and its listener on the caller's signal when it ends,
       // so nothing stays attached to the long-lived polling signal between calls.
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new DOMException("timeout", "TimeoutError")), options.timeoutMs ?? timeoutMs);
+      const timeout = options.timeoutMs ?? (FILE_METHODS.has(method) ? fileTimeoutMs : timeoutMs);
+      const timer = setTimeout(() => controller.abort(new DOMException("timeout", "TimeoutError")), timeout);
       const onAbort = () => controller.abort(options.signal?.reason);
       options.signal?.addEventListener("abort", onAbort, { once: true });
       let response: Response;
       let body: { ok?: boolean; result?: T; error_code?: number; description?: string; parameters?: { retry_after?: number } };
       try {
         try {
-          response = await fetchImpl(`${base}/bot${token}/${method}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(params),
-            signal: controller.signal,
-          });
+          response = await fetchImpl(`${base}/bot${token}/${method}`, { method: "POST", ...requestBody(params), signal: controller.signal });
         } catch (error) {
           // Never forward the original message: it can contain the request URL, hence the token.
           const reason = (error as { name?: string }).name === "TimeoutError" ? "timeout" : ((error as { cause?: { code?: string } }).cause?.code ?? (error as Error).name);

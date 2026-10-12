@@ -1,5 +1,6 @@
 import { verifyAndParse, type HeadersLike } from "./receiver.ts";
 import type {
+  BotStatus,
   BroadcastRequest,
   BroadcastResult,
   ChatTarget,
@@ -13,7 +14,8 @@ import type {
   UpdatePromptRequest,
 } from "./types.ts";
 
-export type ParseMode = "HTML" | "MarkdownV2";
+/** "Markdown" is Telegram's legacy mode, kept for backward compatibility: https://core.telegram.org/bots/api#formatting-options */
+export type ParseMode = "HTML" | "MarkdownV2" | "Markdown";
 
 export interface InlineButton {
   text: string;
@@ -47,10 +49,16 @@ export type SendMessageParams = CommonSendOptions & ChatTarget & { text: string 
 
 export type EditMessageParams = Omit<CommonSendOptions, "threadId" | "replyToMessageId" | "silent"> & ChatTarget & { messageId: number; text: string };
 
+/** A local file to upload through the hub: its content and the file name Telegram shows. */
+export interface UploadFile {
+  data: Blob | Uint8Array;
+  filename: string;
+}
+
 export type SendFileParams = CommonSendOptions &
   ChatTarget & {
-    /** HTTPS URL or a Telegram file_id. */
-    file: string;
+    /** HTTPS URL, a Telegram file_id, or a local file, uploaded as multipart/form-data. */
+    file: string | UploadFile;
     caption?: string;
   };
 
@@ -65,9 +73,16 @@ export interface TelegramHubOptions {
   signingSecret?: string | string[];
   /** Default bot name for calls that do not name one. */
   bot?: string;
+  /** How long to wait for the hub: 30 s by default; a call that sends a file waits at least 90 s. */
   timeoutMs?: number;
   fetch?: typeof fetch;
 }
+
+/** Bot API methods that send one file, uploaded or downloaded by Telegram from a URL; they take longer than other calls. */
+export const FILE_METHODS: ReadonlySet<string> = new Set(["sendPhoto", "sendVideo", "sendDocument", "sendAudio", "sendVoice", "sendAnimation"]);
+
+// The hub gives Telegram 60 s to send a file, after up to `rateLimits.maxWaitMs` (10 s by default) of rate limiting.
+const FILE_TIMEOUT_MS = 90_000;
 
 export class HubApiError extends Error {
   override readonly name = "HubApiError";
@@ -103,6 +118,18 @@ function chatParams(target: ChatTarget): Record<string, unknown> {
   return target.group === undefined ? { chat_id: target.chatId } : { group: target.group };
 }
 
+/** The upload as a form: the file, and the other parameters as Telegram takes them in a form (objects as JSON). */
+function uploadForm(params: Record<string, unknown>, field: string, file: UploadFile): FormData {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(params)) {
+    // Skipped like JSON.stringify skips it in a JSON body.
+    if (value === undefined) continue;
+    form.append(key, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  form.append(field, file.data instanceof Blob ? file.data : new Blob([file.data]), file.filename);
+  return form;
+}
+
 function commonParams(options: CommonSendOptions): Record<string, unknown> {
   return {
     ...(options.threadId === undefined ? {} : { message_thread_id: options.threadId }),
@@ -117,6 +144,7 @@ export function createTelegramHub(options: TelegramHubOptions) {
   const baseUrl = options.url.replace(/\/+$/, "");
   const doFetch = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 30_000;
+  const fileTimeoutMs = Math.max(timeoutMs, FILE_TIMEOUT_MS);
 
   function botName(bot: string | undefined): string {
     const name = bot ?? options.bot;
@@ -124,15 +152,16 @@ export function createTelegramHub(options: TelegramHubOptions) {
     return encodeURIComponent(name);
   }
 
-  async function raw(method: string, path: string, body?: unknown): Promise<Response> {
+  async function raw(method: string, path: string, body?: unknown, timeout = timeoutMs): Promise<Response> {
     const response = await doFetch(`${baseUrl}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${options.appKey}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        // fetch sets the multipart content-type itself, with the boundary.
+        ...(body === undefined || body instanceof FormData ? {} : { "content-type": "application/json" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(timeoutMs),
+      ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+      signal: AbortSignal.timeout(timeout),
     });
     if (!response.ok) {
       let description = response.statusText;
@@ -149,29 +178,28 @@ export function createTelegramHub(options: TelegramHubOptions) {
     return response;
   }
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await raw(method, path, body);
+  async function request<T>(method: string, path: string, body?: unknown, timeout?: number): Promise<T> {
+    const response = await raw(method, path, body, timeout);
     const data = (await response.json()) as { result: T };
     return data.result;
   }
 
   /** Calls any Bot API method the hub allows, with raw snake_case parameters. */
   function call<T = unknown>(method: string, params: Record<string, unknown>, bot?: string): Promise<T> {
-    return request<T>("POST", `/v1/bots/${botName(bot)}/${encodeURIComponent(method)}`, params);
+    return request<T>("POST", `/v1/bots/${botName(bot)}/${encodeURIComponent(method)}`, params, FILE_METHODS.has(method) ? fileTimeoutMs : timeoutMs);
   }
 
-  function sendFile(method: "sendPhoto" | "sendDocument", field: "photo" | "document", params: SendFileParams) {
-    return call<TgMessage>(
-      method,
-      {
-        ...chatParams(params),
-        [field]: params.file,
-        ...(params.caption === undefined ? {} : { caption: params.caption }),
-        ...commonParams(params),
-        ...params.extra,
-      },
-      params.bot,
-    );
+  function sendFile(method: "sendPhoto" | "sendVideo" | "sendDocument", field: "photo" | "video" | "document", params: SendFileParams) {
+    const { file } = params;
+    const body = {
+      ...chatParams(params),
+      ...(typeof file === "string" ? { [field]: file } : {}),
+      ...(params.caption === undefined ? {} : { caption: params.caption }),
+      ...commonParams(params),
+      ...params.extra,
+    };
+    if (typeof file === "string") return call<TgMessage>(method, body, params.bot);
+    return request<TgMessage>("POST", `/v1/bots/${botName(params.bot)}/${method}`, uploadForm(body, field, file), fileTimeoutMs);
   }
 
   function createPrompt(request_: CreatePromptRequest & { bot?: string }): Promise<PromptCreated> {
@@ -210,6 +238,10 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     sendPhoto(params: SendFileParams): Promise<TgMessage> {
       return sendFile("sendPhoto", "photo", params);
+    },
+
+    sendVideo(params: SendFileParams): Promise<TgMessage> {
+      return sendFile("sendVideo", "video", params);
     },
 
     sendDocument(params: SendFileParams): Promise<TgMessage> {
@@ -255,6 +287,11 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     getBroadcast(broadcastId: string): Promise<BroadcastResult> {
       return request<BroadcastResult>("GET", `/v1/broadcasts/${encodeURIComponent(broadcastId)}`);
+    },
+
+    /** The bot's transport, the webhook state Telegram reports, and the last update and last delivery to this app. */
+    status(bot?: string): Promise<BotStatus> {
+      return request<BotStatus>("GET", `/v1/bots/${botName(bot)}/status`);
     },
 
     /** Downloads a file received in an event; the hub keeps the bot token. */

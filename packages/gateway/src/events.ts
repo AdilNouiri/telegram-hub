@@ -104,6 +104,7 @@ export function buildEvent(bot: string, update: TgUpdate, classified: Classified
       const files = extractFiles(message);
       if (classified.command) {
         const event: CommandEvent = { ...base, type: "command", edited, message, files, ...classified.command };
+        if (replyToMessageId !== undefined) event.replyToMessageId = replyToMessageId;
         return event;
       }
       const event: MessageEvent = { ...base, type: "message", edited, message, files };

@@ -156,6 +156,8 @@ export interface CommandEvent extends BaseEvent {
   /** Text after the command; for `/start <payload>` deep links, the payload. */
   args: string;
   files: HubFile[];
+  /** Set when the command replies to a message the receiving app sent through the hub. */
+  replyToMessageId?: number;
 }
 
 export interface CallbackEvent extends BaseEvent {
@@ -224,7 +226,7 @@ export type ChatTarget = { chatId: ChatId; group?: never } | { group: string; ch
 export type CreatePromptRequest = ChatTarget & {
   text: string;
   threadId?: number;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
   /** Buttons: a flat list (one per row) or rows of buttons. Omit for a text prompt. */
   options?: PromptOption[] | PromptOption[][];
   /** Ask for a free-text reply (ForceReply) instead of buttons. */
@@ -249,14 +251,14 @@ export interface PromptCreated {
 
 export interface UpdatePromptRequest {
   text?: string;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
   options?: PromptOption[] | PromptOption[][];
 }
 
 export interface ClosePromptRequest {
   /** Replaces the message text; without it, only the buttons are removed. */
   text?: string;
-  parseMode?: "HTML" | "MarkdownV2";
+  parseMode?: "HTML" | "MarkdownV2" | "Markdown";
 }
 
 export interface PromptStatus {
@@ -284,6 +286,25 @@ export interface BroadcastResult {
   sent: number;
   failed: number;
   results: { chatId: ChatId; status: "pending" | "sent" | "failed"; messageId?: number; error?: string }[];
+}
+
+/** A bot's state as an app that may use the bot sees it. */
+export interface BotStatus {
+  bot: string;
+  transport: "webhook" | "polling";
+  /** What Telegram reports about the bot's webhook (getWebhookInfo); only in webhook mode. */
+  webhook?: {
+    /** Host (and port) of the URL Telegram calls, without credentials, path or query; null when no webhook is set. */
+    host: string | null;
+    pendingUpdateCount: number;
+    /** ISO time of Telegram's most recent error while delivering an update to the webhook. */
+    lastErrorDate?: string;
+    lastErrorMessage?: string;
+  };
+  /** ISO time at which the hub received the bot's last new update; null when none is in the kept history (retentionDays). */
+  lastUpdateAt: string | null;
+  /** ISO time of the last event of this bot the calling app acknowledged; null when none is in the kept history. */
+  lastDeliveryAt: string | null;
 }
 
 /** Error body shape, aligned with the Telegram Bot API error responses. */

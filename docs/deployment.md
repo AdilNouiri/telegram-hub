@@ -189,3 +189,9 @@ repository's packages. `tools/group-admin` ([group-admin.md](group-admin.md)) ha
 lockfile and is not an npm workspace, so neither the image nor `npm ci` at the root installs
 it; `.dockerignore` also leaves it out of the image's build context. On a small machine, `NODE_OPTIONS=--max-old-space-size=64` bounds the
 JavaScript heap (a 3-minute idle test with 16 MB ran without errors).
+
+File uploads ([api.md](api.md#uploading-files)) need more room, outside the JavaScript heap: the hub
+holds several copies of an upload while it handles it. Measured on 2026-10-12 (Node 24.21, Linux
+x86-64, a fake local Bot API in another process), one 50 MB upload raised the hub's peak RSS from
+about 105 MB to about 430 MB with `--max-old-space-size=64`, and to about 490 MB without it. Count
+that much for each large upload that can arrive at the same time when sizing the machine.

@@ -16,7 +16,8 @@ export interface RouteLookups {
 export type Decision =
   | { action: "prompt-press"; classified: Classified; promptId: string; version: number; index: number }
   | { action: "prompt-reply"; classified: Classified; promptId: string }
-  | { action: "deliver"; classified: Classified; apps: string[]; replyToMessageId?: number }
+  /** `replyTo`: the update replies to `messageId`, which `app` sent through the hub; only that app's event says so. */
+  | { action: "deliver"; classified: Classified; apps: string[]; replyTo?: { app: string; messageId: number } }
   | { action: "drop"; classified?: Classified; reason: "unsupported" | "unauthorized" | "unrouted" };
 
 /** Callback data of hub prompt buttons: "h:<promptId>:<version>:<optionIndex>". */
@@ -72,7 +73,8 @@ export function routeMatches(route: Route, classified: Classified, callbackData:
  *   1. bot-level `access` (failing it drops the update);
  *   2. hub prompt buttons (callback data "h:...") and replies to a text prompt;
  *   3. a non-command reply to a message an app sent through the hub goes back to that app;
- *   4. the bot's `routes`, in configuration order; a matching route whose `access` fails drops the update;
+ *   4. the bot's `routes`, in configuration order; a matching route whose `access` fails drops the update.
+ *      A command replying to a message an app sent still carries `replyTo`, for that app's event;
  *   5. nothing matched: dropped.
  */
 export function route(bot: BotConfig, update: TgUpdate, lookups: RouteLookups, botUsername?: string): Decision {
@@ -90,19 +92,21 @@ export function route(bot: BotConfig, update: TgUpdate, lookups: RouteLookups, b
   }
 
   const repliedTo = classified.kind === "message" ? classified.message?.reply_to_message : undefined;
+  let replyTo: { app: string; messageId: number } | undefined;
   if (repliedTo && chatId !== undefined) {
     const promptId = lookups.textPromptFor(chatId, repliedTo.message_id);
     if (promptId) return { action: "prompt-reply", classified, promptId };
-    if (!classified.command) {
-      const app = lookups.senderOf(chatId, repliedTo.message_id);
-      if (app) return { action: "deliver", classified, apps: [app], replyToMessageId: repliedTo.message_id };
+    const app = lookups.senderOf(chatId, repliedTo.message_id);
+    if (app) {
+      replyTo = { app, messageId: repliedTo.message_id };
+      if (!classified.command) return { action: "deliver", classified, apps: [app], replyTo };
     }
   }
 
   for (const candidate of bot.routes) {
     if (!routeMatches(candidate, classified, callbackData, lookups)) continue;
     if (!isAllowed(bot, candidate.access, chatId, userId)) return { action: "drop", classified, reason: "unauthorized" };
-    return { action: "deliver", classified, apps: candidate.apps };
+    return { action: "deliver", classified, apps: candidate.apps, ...(replyTo ? { replyTo } : {}) };
   }
   return { action: "drop", classified, reason: "unrouted" };
 }

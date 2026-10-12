@@ -195,6 +195,11 @@ export class Store {
     return this.run("INSERT OR IGNORE INTO seen (bot, key, at) VALUES (?, ?, ?)", bot, key, now).changes > 0;
   }
 
+  /** When the bot's last new update arrived: ingest records every seen key at arrival. */
+  lastUpdateAt(bot: string): number | undefined {
+    return this.get<{ at: number | null }>("SELECT MAX(at) AS at FROM seen WHERE bot = ?", bot)?.at ?? undefined;
+  }
+
   // -- jobs -----------------------------------------------------------------
 
   enqueue(job: { kind: JobKind; app: string; bot: string; orderKey?: string; groupId?: string; payload: unknown; now: number }): number {
@@ -279,6 +284,11 @@ export class Store {
       return Number(this.run("UPDATE jobs SET status = 'pending', attempts = 0, next_at = ?, updated_at = ? WHERE app = ? AND status = 'dead'", now, now, filter.app).changes);
     }
     return Number(this.run("UPDATE jobs SET status = 'pending', attempts = 0, next_at = ?, updated_at = ? WHERE status = 'dead'", now, now).changes);
+  }
+
+  /** When an event of `bot` was last delivered to `app` and acknowledged. */
+  lastDeliveryAt(app: string, bot: string): number | undefined {
+    return this.get<{ at: number | null }>("SELECT MAX(updated_at) AS at FROM jobs WHERE kind = 'deliver' AND status = 'done' AND app = ? AND bot = ?", app, bot)?.at ?? undefined;
   }
 
   jobsInGroup(groupId: string, app: string): JobRow[] {

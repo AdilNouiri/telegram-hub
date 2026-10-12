@@ -76,6 +76,18 @@ still marked as seen, the error is logged and exposed as the bot's last error
 in `/admin/metrics`, and the webhook answers 200: Telegram does not resend it in a loop and the
 bot's queue keeps moving. Only a storage failure leaves the update unacknowledged.
 
+### File uploads
+
+An app uploads a file with a `multipart/form-data` body on the six methods that take one
+(`sendPhoto`, `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice`, `sendAnimation`), up to 50 MB,
+Telegram's upload limit for bots; every other request keeps the 1 MB limit. The hub reads the form
+into an object shaped like a JSON body, so the upload goes through the same checks and the same
+call path, and the Telegram client sends `multipart/form-data` whenever a parameter is a file.
+Telegram receives a new form built from the checked fields, never the app's raw body, so a field
+the app repeats cannot be checked in one version and sent in another. The upload is held in
+memory: Node's built-in parser (`Request.formData()`) reads the whole body, and the hub takes no
+dependency for a streaming one.
+
 ### Named groups
 
 A group key (`client`) stands for a chat id. The Bot API can neither create a group nor add a
@@ -182,7 +194,7 @@ Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 Augu
 | `BotCommand` | `command` 1-32 characters (lowercase, digits, `_`), `description` 1-256; 100 commands max | https://core.telegram.org/bots/api#botcommand, https://core.telegram.org/bots/api#setmycommands |
 | deep link | payload up to 64 characters `A-Z a-z 0-9 _ -` | https://core.telegram.org/bots/features#deep-linking |
 | ForceReply | `force_reply`, `input_field_placeholder` 1-64 characters, `selective` | https://core.telegram.org/bots/api#forcereply |
-| files by URL | 5 MB for a photo, 20 MB for the rest; multipart upload 10 MB / 50 MB | https://core.telegram.org/bots/api#sending-files |
+| files by URL and upload (checked again on 2026-10-12) | by URL: 5 MB for a photo, 20 MB for the rest; `multipart/form-data` upload: 10 MB for a photo, 50 MB for other files | https://core.telegram.org/bots/api#sending-files |
 | download | `getFile` up to 20 MB; link `https://api.telegram.org/file/bot<token>/<file_path>` valid for at least 1 hour | https://core.telegram.org/bots/api#getfile |
 | `sendMediaGroup` | 2 to 10 items | https://core.telegram.org/bots/api#sendmediagroup |
 | errors | `ok`, `description`, `error_code`, `parameters.retry_after` (flood) | https://core.telegram.org/bots/api#making-requests, https://core.telegram.org/bots/api#responseparameters |

@@ -2,6 +2,9 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 export const MAX_BODY_BYTES = 1024 * 1024;
+// A bot uploads at most 10 MB for a photo and 50 MB for other files with multipart/form-data
+// (https://core.telegram.org/bots/api#sending-files, read on 2026-10-12, Bot API 10.3). The limit covers the whole body.
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** An error with an HTTP status, rendered with the Bot API error shape. */
 export class HttpError extends Error {
@@ -38,6 +41,25 @@ export async function readJsonObject(req: IncomingMessage): Promise<Record<strin
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new HttpError(400, "body must be a JSON object");
   return parsed as Record<string, unknown>;
+}
+
+export function isMultipart(req: IncomingMessage): boolean {
+  return /^multipart\/form-data\b/i.test(req.headers["content-type"] ?? "");
+}
+
+/** Reads a multipart/form-data body into an object: text fields as strings, files as File objects. */
+export async function readFormFields(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  const body = await readBody(req, limit);
+  let form: FormData;
+  try {
+    form = await new Request("http://hub.invalid/", { method: "POST", headers: { "content-type": req.headers["content-type"] ?? "" }, body }).formData();
+  } catch {
+    throw new HttpError(400, "body is not valid multipart/form-data");
+  }
+  const fields: Record<string, unknown> = {};
+  // A repeated field keeps its last value, as a repeated key does in JSON.
+  for (const [key, value] of form) fields[key] = value;
+  return fields;
 }
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {

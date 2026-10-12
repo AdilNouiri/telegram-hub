@@ -1,10 +1,11 @@
 // End-to-end: fake Bot API server <-> gateway <-> app using the SDK (client and receiver). No network.
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
+import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { createTelegramHub, HubApiError, nodeHandler, type AnswerEvent, type HubEvent, type TelegramHub } from "@telegram-hub/sdk";
+import { MAX_BODY_BYTES, MAX_UPLOAD_BYTES } from "../src/http.ts";
 import {
   ADMIN_KEY,
   APP_KEY,
@@ -154,6 +155,24 @@ describe("end to end", () => {
     await assert.rejects(bad.send({ chatId: OWNER, text: "x" }), (error: HubApiError) => error.status === 401);
   });
 
+  it("accepts a chat id given as a decimal string, and still refuses usernames and chats outside the access list", async () => {
+    await sdk.send({ chatId: String(GROUP), text: "chat id read from an environment variable" });
+    assert.equal(telegram.callsTo("sendMessage")[0]!.params.chat_id, GROUP, "Telegram receives the number");
+    const prompt = await sdk.ask({ chatId: String(OWNER), text: "Ok?", options: ["Yes"] });
+    assert.equal(prompt.chatId, OWNER);
+    assert.equal(telegram.callsTo("sendMessage")[1]!.params.chat_id, OWNER);
+    const started = await sdk.broadcast({ chatIds: [String(MEMBER)], params: { text: "Maintenance at 23:30" } });
+    await hub.drain();
+    assert.deepEqual((await sdk.getBroadcast(started.broadcastId)).results.map((result) => [result.chatId, result.status]), [[MEMBER, "sent"]]);
+    assert.equal(telegram.callsTo("sendMessage")[2]!.params.chat_id, MEMBER);
+
+    for (const chatId of ["@some_channel", "12abc", String(STRANGER)]) {
+      await assert.rejects(sdk.send({ chatId, text: "x" }), (error: HubApiError) => error.status === 403);
+      await assert.rejects(sdk.ask({ chatId, text: "x", options: ["Yes"] }), (error: HubApiError) => error.status === 403);
+    }
+    assert.equal(telegram.callsTo("sendMessage").length, 3, "nothing refused reached Telegram");
+  });
+
   it("routes an app's own button presses to it by callback prefix", async () => {
     await pressAndDrain("rv:approve:1", {});
     const event = app.events[0]!;
@@ -170,6 +189,23 @@ describe("end to end", () => {
     assert.equal(app.events.length, 1);
     const event = app.events[0]!;
     assert.equal(event.type === "message" && event.replyToMessageId, sent.message_id);
+  });
+
+  it("routes a command that replies to an app's message by the routes, with replyToMessageId only for the app that sent it", async () => {
+    const sent = await sdk.send({ chatId: OWNER, text: "Reply with a command" });
+    await deliver(messageUpdate("/status", { replyTo: sent.message_id }));
+    assert.equal(app.events.length, 1);
+    const own = app.events[0]!;
+    assert.equal(own.type, "command");
+    assert.equal(own.type === "command" && own.replyToMessageId, sent.message_id);
+
+    const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY, bot: "ops" });
+    const fromOther = await other.send({ chatId: OWNER, text: "Sent by the other app" });
+    await deliver(messageUpdate("/status", { replyTo: fromOther.message_id }));
+    assert.equal(app.events.length, 2, "the /status route still decides: one delivery, to ops");
+    const routed = app.events[1]!;
+    assert.equal(routed.type, "command");
+    assert.equal(routed.type === "command" && routed.replyToMessageId, undefined, "ops did not send the message the command replies to");
   });
 
   it("splits plain text above 4096 characters and keeps the keyboard on the last part", async () => {
@@ -317,6 +353,68 @@ describe("end to end", () => {
     assert.equal(Buffer.from(bytes).toString(), "hello-file!");
   });
 
+  it("uploads a local file as multipart/form-data with the checks of the JSON path, and records the sent message", async () => {
+    const bytes = Buffer.concat([Buffer.from([0x00, 0xff, 0x80, 0x0d, 0x0a]), Buffer.from("fake video content")]);
+    const sent = await sdk.sendVideo({
+      chatId: OWNER,
+      file: { data: bytes, filename: "clip.mp4" },
+      caption: "Clip of the day",
+      silent: true,
+      buttons: [[{ text: "Approve", data: "rv:ok:1" }]],
+    });
+    const call = telegram.callsTo("sendVideo")[0]!;
+    assert.equal(call.token, BOT_TOKEN);
+    assert.deepEqual(call.files, { video: { name: "clip.mp4", bytes } });
+    const { reply_markup: markup, ...fields } = call.params;
+    assert.deepEqual(fields, { chat_id: String(OWNER), caption: "Clip of the day", disable_notification: "true" });
+    assert.deepEqual(JSON.parse(markup as string), { inline_keyboard: [[{ text: "Approve", callback_data: "rv:ok:1" }]] });
+
+    await deliver(messageUpdate("nice clip", { replyTo: sent.message_id }));
+    const reply = app.events[0]!;
+    assert.equal(reply.type === "message" && reply.replyToMessageId, sent.message_id, "the uploaded message is recorded as sent by the app");
+
+    const file = { data: bytes, filename: "clip.mp4" };
+    const refused = (send: Promise<unknown>, status: number) => assert.rejects(send, (error: HubApiError) => error.status === status);
+    await refused(sdk.sendVideo({ chatId: OWNER, file, caption: " " }), 400);
+    await refused(sdk.sendVideo({ chatId: OWNER, file, buttons: [[{ text: "b", data: "zz:1" }]] }), 400);
+    await refused(sdk.sendVideo({ chatId: STRANGER, file }), 403);
+    assert.equal(telegram.callsTo("sendVideo").length, 1, "nothing refused reached Telegram");
+  });
+
+  it("accepts a multipart body above the JSON limit on upload methods only, and refuses one declared above the upload limit", async () => {
+    const large = Buffer.alloc(MAX_BODY_BYTES + 1024, 7);
+    await sdk.sendDocument({ chatId: OWNER, file: { data: large, filename: "large.bin" } });
+    assert.ok(telegram.callsTo("sendDocument")[0]!.files!.document!.bytes.equals(large));
+
+    const json = await hub.api("POST", "/v1/bots/ops/sendDocument", { chat_id: OWNER, document: "x".repeat(MAX_BODY_BYTES) });
+    assert.equal(json.status, 413, "a JSON body keeps the 1 MB limit");
+
+    const form = new FormData();
+    form.append("chat_id", String(OWNER));
+    form.append("text", "hello");
+    const notUpload = await fetch(`${hub.url}/v1/bots/ops/sendMessage`, { method: "POST", headers: { authorization: `Bearer ${APP_KEY}` }, body: form });
+    assert.equal(notUpload.status, 400, "sendMessage takes JSON only");
+
+    const declaredTooLarge = await new Promise<number>((resolve, reject) => {
+      const request = httpRequest(`${hub.url}/v1/bots/ops/sendVideo`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${APP_KEY}`, "content-type": "multipart/form-data; boundary=x", "content-length": String(MAX_UPLOAD_BYTES + 1) },
+      });
+      request.on("error", reject);
+      request.on("response", (response) => {
+        response.on("error", reject);
+        response.resume();
+        response.on("end", () => {
+          resolve(response.statusCode ?? 0);
+          request.destroy();
+        });
+      });
+      request.flushHeaders();
+    });
+    assert.equal(declaredTooLarge, 413, "refused from the declared length, before the body is read");
+    assert.equal(telegram.calls.length, 1, "only the first upload reached Telegram");
+  });
+
   it("broadcasts through the queue with per-chat results", async () => {
     telegram.failNext("sendMessage", { error_code: 403, description: "Forbidden: bot was blocked by the user" });
     const started = await sdk.broadcast({ chatIds: [OWNER, MEMBER], params: { text: "Maintenance at 22:00" } });
@@ -394,6 +492,81 @@ describe("polling transport", () => {
     } finally {
       await hub.close();
       await app.close();
+      await telegram.close();
+    }
+  });
+});
+
+describe("bot status for apps", () => {
+  it("reports the transport, the webhook state without secrets, and the last update and delivery", async () => {
+    const telegram = await startFakeTelegram();
+    const app = await startSdkApp();
+    const hub = await startHub(telegram, baseConfig(app.url));
+    try {
+      const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY, bot: "ops" });
+      const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY, bot: "ops" });
+      assert.deepEqual(await ops.status(), {
+        bot: "ops",
+        transport: "webhook",
+        webhook: { host: null, pendingUpdateCount: 0 },
+        lastUpdateAt: null,
+        lastDeliveryAt: null,
+      });
+
+      telegram.setWebhookInfo({
+        url: "https://user:password@hub.example.com:8443/telegram/ops/webhook?key=secret-in-query",
+        has_custom_certificate: false,
+        pending_update_count: 3,
+        last_error_date: 1_800_000_000,
+        last_error_message: "Wrong response from the webhook: 502 Bad Gateway",
+        max_connections: 40,
+      });
+      const startedAt = Date.now();
+      assert.equal((await hub.webhook(messageUpdate("hello"))).status, 200);
+      await hub.drain();
+      const status = await ops.status();
+      assert.deepEqual(status.webhook, {
+        host: "hub.example.com:8443",
+        pendingUpdateCount: 3,
+        lastErrorDate: new Date(1_800_000_000_000).toISOString(),
+        lastErrorMessage: "Wrong response from the webhook: 502 Bad Gateway",
+      });
+      assert.ok(Date.parse(status.lastUpdateAt!) >= startedAt);
+      assert.ok(Date.parse(status.lastDeliveryAt!) >= Date.parse(status.lastUpdateAt!));
+      const otherStatus = await other.status();
+      assert.equal(otherStatus.lastUpdateAt, status.lastUpdateAt, "the last update is the bot's");
+      assert.equal(otherStatus.lastDeliveryAt, null, "the message was delivered to ops only");
+
+      const raw = await hub.api("GET", "/v1/bots/ops/status");
+      const text = JSON.stringify(raw.body);
+      for (const secret of [BOT_TOKEN, hub.hub.ctx.config.bots.get("ops")!.webhookSecret, "password", "secret-in-query", "/telegram/ops/webhook"]) {
+        assert.ok(!text.includes(secret), `the status does not contain ${secret}`);
+      }
+    } finally {
+      await hub.close();
+      await app.close();
+      await telegram.close();
+    }
+  });
+
+  it("does not call getWebhookInfo in polling mode, and answers only for a bot the app may use", async () => {
+    const telegram = await startFakeTelegram();
+    const config = baseConfig("http://127.0.0.1:9");
+    delete (config as { publicUrl?: string }).publicUrl;
+    (config.bots as Record<string, unknown>).spare = { tokenEnv: "SPARE_BOT_TOKEN" };
+    config.apps.other.bots = ["ops", "spare"];
+    const hub = await startHub(telegram, config, { ...ENV, SPARE_BOT_TOKEN: "654321:TEST-placeholder-token-not-real-111111" });
+    try {
+      const status = await hub.api("GET", "/v1/bots/ops/status");
+      assert.equal(status.status, 200);
+      assert.deepEqual(status.body.result, { bot: "ops", transport: "polling", lastUpdateAt: null, lastDeliveryAt: null });
+      assert.equal(telegram.callsTo("getWebhookInfo").length, 0);
+      assert.equal((await hub.api("GET", "/v1/bots/spare/status")).status, 403);
+      assert.equal((await hub.api("GET", "/v1/bots/spare/status", undefined, OTHER_APP_KEY)).status, 200);
+      assert.equal((await hub.api("GET", "/v1/bots/nope/status")).status, 404);
+      assert.equal((await hub.api("GET", "/v1/bots/ops/status", undefined, "thk_wrong")).status, 401);
+    } finally {
+      await hub.close();
       await telegram.close();
     }
   });

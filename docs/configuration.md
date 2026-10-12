@@ -107,7 +107,9 @@ For each update, the first rule that applies wins:
    reply to an open text prompt goes to the app that created the prompt.
 3. **Reply to an app's message**: a message (other than a command) that replies to a message sent
    by an app through the hub goes back to that app (`replyToMessageId` in the event), as long as
-   the sent message is less than `retentionDays` days old.
+   the sent message is less than `retentionDays` days old. A command that replies to such a
+   message goes through the routes like any command; when a route delivers it to the app that sent
+   the message, that app's `command` event carries `replyToMessageId` too.
 4. **Routes**, in file order. If the first matching route has an `access` that
    the update does not satisfy, the update is ignored: it does not "fall through" to the next route.
 5. Nothing matches: ignored (logged at debug level). An ignored click still receives an
@@ -127,7 +129,10 @@ and reaches no app, whatever the access lists say.
   (being in either list is enough). If both are present, both conditions
   apply.
 - The same bot `access` limits **sends**: an app can only write to the listed chats
-  (and to the private conversations of the listed users).
+  (and to the private conversations of the listed users). A chat id can be a number or a
+  decimal string such as `"-1001234567890"`, as an app reads it from an environment variable:
+  the hub turns the string into a number before this check and before sending. An `@username`
+  never matches the lists, so a bot that has access lists refuses it (403).
 - Prompt buttons can require a role (`role` on the option or on the prompt): useful
   to reserve a billable action for an administrator.
 
