@@ -1,3 +1,5 @@
+import { FILE_METHODS } from "@telegram-hub/sdk";
+
 /** Error returned by the Bot API (`ok: false`). https://core.telegram.org/bots/api#making-requests */
 export class TelegramError extends Error {
   override readonly name = "TelegramError";
@@ -31,14 +33,15 @@ function requestBody(params: Record<string, unknown>): { headers?: Record<string
   return { body: form };
 }
 
-export function createTelegramClient(token: string, apiBase: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000): TelegramClient {
+export function createTelegramClient(token: string, apiBase: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000, fileTimeoutMs = 60_000): TelegramClient {
   const base = apiBase.replace(/\/+$/, "");
   return {
     async call<T>(method: string, params: Record<string, unknown> = {}, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
       // Each call releases its timer and its listener on the caller's signal when it ends,
       // so nothing stays attached to the long-lived polling signal between calls.
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new DOMException("timeout", "TimeoutError")), options.timeoutMs ?? timeoutMs);
+      const timeout = options.timeoutMs ?? (FILE_METHODS.has(method) ? fileTimeoutMs : timeoutMs);
+      const timer = setTimeout(() => controller.abort(new DOMException("timeout", "TimeoutError")), timeout);
       const onAbort = () => controller.abort(options.signal?.reason);
       options.signal?.addEventListener("abort", onAbort, { once: true });
       let response: Response;

@@ -13,8 +13,14 @@ const hub = createTelegramHub({
   appKey: process.env.HUB_APP_KEY!,        // the app's key (the hub only knows its hash)
   signingSecret: process.env.HUB_SIGNING_SECRET, // only needed to receive events
   bot: "ops",                              // default bot; each call can pass `bot`
+  timeoutMs: 30_000,                       // the default; a call that sends a file waits at least 90 s
 });
 ```
+
+The hub waits up to `rateLimits.maxWaitMs` (10 s by default) for a free slot, then gives Telegram
+30 s per call, or 60 s for a method that sends a file (`sendPhoto`, `sendVideo`, `sendDocument`,
+`sendAudio`, `sendVoice`, `sendAnimation`). A client that gives up first does not know whether the
+message was sent.
 
 | method | purpose |
 |---|---|

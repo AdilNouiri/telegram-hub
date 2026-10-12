@@ -151,6 +151,24 @@ describe("client parse modes", () => {
   });
 });
 
+describe("client timeouts", () => {
+  it("waits longer for a call that sends a file than for other calls", async () => {
+    const slowFetch = ((_url: string, init: RequestInit) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({ ok: true, result: { message_id: 1, chat: { id: 5, type: "private" }, date: 0 } })), 50);
+        init.signal!.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal!.reason);
+        });
+      })) as typeof fetch;
+    const hub = createTelegramHub({ url: "http://hub.test", appKey: "thk_x", bot: "ops", timeoutMs: 20, fetch: slowFetch });
+    await assert.rejects(hub.send({ chatId: 5, text: "hi" }), { name: "TimeoutError" });
+    assert.equal((await hub.sendVideo({ chatId: 5, file: "https://example.com/a.mp4" })).message_id, 1);
+    assert.equal((await hub.sendPhoto({ chatId: 5, file: { data: new Uint8Array([1]), filename: "a.png" } })).message_id, 1);
+    assert.deepEqual(await hub.call("sendAudio", { chat_id: 5, audio: "https://example.com/a.mp3" }), { message_id: 1, chat: { id: 5, type: "private" }, date: 0 });
+  });
+});
+
 describe("client group targets", () => {
   it("sends a group key instead of chat_id, for messages, files, edits, deletions and prompts", async () => {
     const bodies: Record<string, unknown>[] = [];
