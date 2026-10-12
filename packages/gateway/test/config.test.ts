@@ -103,6 +103,17 @@ describe("config", () => {
     assert.ok(found.some((p) => p === 'groups.c.chatId: chat -100 is already the chat of group "b"'));
   });
 
+  it("accepts a forum topic per bot of a group and refuses the others", () => {
+    const raw = baseConfig("http://app.test", { groups: { venture: { chatId: -1001234567890, bots: ["ops"], threads: { ops: 7 } } } });
+    assert.deepEqual(parseConfig(raw, ENV).groups.get("venture")?.threads, new Map([["ops", 7]]));
+
+    const bad = baseConfig("http://app.test", { groups: { a: { bots: ["ops"], threads: { ops: 0 } }, b: { threads: { ops: 7 } }, c: { bots: ["ops"], threads: [7] } } });
+    const found = problems(bad);
+    assert.ok(found.some((p) => p.startsWith("groups.a.threads.ops: must be a positive integer")), found.join("\n"));
+    assert.ok(found.some((p) => p === 'groups.b.threads.ops: bot "ops" is not in groups.b.bots'));
+    assert.ok(found.some((p) => p.startsWith("groups.c.threads: must be an object")));
+  });
+
   it("refuses a route to an undeclared group", () => {
     const raw = baseConfig("http://app.test", { groups: { client: {} } });
     raw.bots.ops.routes = [{ group: ["client", "ghost"], app: "ops" }] as never;

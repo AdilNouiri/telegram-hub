@@ -14,7 +14,7 @@ function bot(routes: unknown[], extra: Record<string, unknown> = {}): BotConfig 
   return config.bots.get("b")!;
 }
 
-const none: RouteLookups = { textPromptFor: () => undefined, senderOf: () => undefined, groupChat: () => undefined };
+const none: RouteLookups = { textPromptFor: () => undefined, senderOf: () => undefined, groupChat: () => undefined, botThread: () => undefined };
 
 function target(decision: ReturnType<typeof route>): string {
   if (decision.action === "deliver") return decision.apps.join(",");
@@ -68,6 +68,7 @@ describe("router", () => {
       textPromptFor: (_chat, messageId) => (messageId === 10 ? "p1" : undefined),
       senderOf: (_chat, messageId) => (messageId === 20 ? "c" : undefined),
       groupChat: () => undefined,
+      botThread: () => undefined,
     };
     assert.equal(target(route(b, callbackUpdate("h:abc:1:0"), lookups)), "prompt-press");
     assert.equal(target(route(b, messageUpdate("Bob", { replyTo: 10 }), lookups)), "prompt-reply");
@@ -97,6 +98,21 @@ describe("router", () => {
     assert.equal(target(route(b, memberUpdate(GROUP, "member"), known)), "a");
     assert.equal(target(route(b, messageUpdate("hi", { chatId: MEMBER }), known)), "b");
     assert.equal(target(route(b, messageUpdate("hi", { chatId: GROUP }), none)), "b", "a group whose chat is not known matches no chat");
+  });
+
+  it("in a group that gives the bot a topic, routes only the messages posted in that topic", () => {
+    const b = bot([{ app: "a" }]);
+    const lookups: RouteLookups = { ...none, senderOf: (_chat, messageId) => (messageId === 20 ? "b" : undefined), botThread: (chatId) => (chatId === GROUP ? 42 : undefined) };
+    assert.equal(target(route(b, messageUpdate("/status", { chatId: GROUP, threadId: 42 }), lookups)), "a");
+    assert.equal(target(route(b, messageUpdate("fixed", { chatId: GROUP, threadId: 42, edited: true }), lookups)), "a");
+    assert.equal(target(route(b, messageUpdate("/status", { chatId: GROUP, threadId: 7 }), lookups)), "drop:other-thread");
+    assert.equal(target(route(b, messageUpdate("/status", { chatId: GROUP }), lookups)), "drop:other-thread", "the General topic has no thread id");
+    assert.equal(target(route(b, messageUpdate("fixed", { chatId: GROUP, threadId: 7, edited: true }), lookups)), "drop:other-thread");
+    assert.equal(target(route(b, messageUpdate("thanks", { chatId: GROUP, threadId: 7, replyTo: 20 }), lookups)), "b", "a reply to an app's message still reaches that app");
+    assert.equal(target(route(b, messageUpdate("/status", { chatId: GROUP, threadId: 7, replyTo: 20 }), lookups)), "drop:other-thread", "a command goes through the routes");
+    assert.equal(target(route(b, callbackUpdate("rv:1", { chatId: GROUP }), lookups)), "a", "a button click belongs to the bot's own message");
+    assert.equal(target(route(b, memberUpdate(GROUP, "member"), lookups)), "a");
+    assert.equal(target(route(b, messageUpdate("hi"), lookups)), "a", "other chats are not affected");
   });
 
   it("drops instead of falling through when a matching route's access fails", () => {

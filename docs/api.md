@@ -698,6 +698,12 @@ must be allowed to use the bot, and the chat must be in the bot's `access.chats`
 Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
 group's chat is not known. `broadcast` takes chat ids only.
 
+When the group gives the bot a forum topic (`threads` in the configuration, see
+[One topic per bot](configuration.md#one-topic-per-bot)), a message sent to the group's chat
+without `message_thread_id` (or `threadId` for a prompt) goes to the bot's topic. This applies to
+every sending method, to prompts and to broadcasts, whether the app names the chat by its id or
+by the group key. A `message_thread_id` given by the app always wins.
+
 ### Uploading files
 
 `sendPhoto`, `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice` and `sendAnimation` also accept

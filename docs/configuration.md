@@ -58,7 +58,8 @@ check only the structure, without the environment variables).
     "<group>": {                            // [a-z0-9_-], 32 characters max, like bot names
       "chatId": -1001234567890,             //   optional: the group's chat id, once known (negative)
       "title": "Client",                    //   optional: a label for people
-      "bots": ["ops"]                       //   optional: the bots expected in the group
+      "bots": ["ops"],                      //   optional: the bots expected in the group
+      "threads": { "ops": 7 }               //   optional: each bot's forum topic (see "One topic per bot")
     }
   },
   "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
@@ -112,6 +113,8 @@ For each update, the first rule that applies wins:
    the message, that app's `command` event carries `replyToMessageId` too.
 4. **Routes**, in file order. If the first matching route has an `access` that
    the update does not satisfy, the update is ignored: it does not "fall through" to the next route.
+   In a group that gives the bot a forum topic ([One topic per bot](#one-topic-per-bot)), a message
+   posted outside that topic is ignored before the routes.
 5. Nothing matches: ignored (logged at debug level). An ignored click still receives an
    `answerCallbackQuery`, otherwise the button stays in the loading state for the user.
 
@@ -203,6 +206,37 @@ expires after 24 hours. The `admin` values are the ones Telegram documents for b
 - When Telegram turns a basic group into a supergroup (for example when topics are enabled), the
   chat id changes (`migrate_to_chat_id`). The hub does not follow that change: update `chatId`, or
   link the group again with a new `add-link`.
+
+### One topic per bot
+
+A supergroup with topics turned on can give each of its bots a topic of its own: the group then
+works like a folder, with one topic per project. `threads` maps a bot of the group (listed in
+`bots`) to the id of its topic, the `message_thread_id`:
+
+```json
+"groups": {
+  "venture": { "chatId": -1001234567890, "title": "Venture", "bots": ["studio", "agents"], "threads": { "studio": 3, "agents": 5 } }
+}
+```
+
+- **Sending**: a message the bot sends to the group's chat without a topic goes to the bot's
+  topic, so an app needs no topic setting of its own. A topic given by the app wins
+  ([api.md](api.md#sending-to-a-named-group)).
+- **Receiving**: the bot takes the group's messages only from its topic. A message, or the edit of
+  one, posted in another topic or in General is ignored before the routes. Button clicks, answers
+  to prompts and replies to a message an app sent through the hub are not filtered: they belong to
+  that message, wherever it is.
+- **Privacy mode**: by default a bot in a group receives only the commands addressed to it, the
+  replies to its messages and the service messages; a bot that is an administrator of the group
+  receives every message (https://core.telegram.org/bots/features#privacy-mode). Make the bot an
+  administrator when its app reads plain text; it needs no right to post. The topic filter then
+  keeps the other topics' messages away from it.
+- **The topic's id**: it is the number after the chat in the link of a message in the topic,
+  `https://t.me/c/<chat>/<topic>/<message>`.
+- **Replies in a topic**: Telegram marks every message posted in a topic as a reply to the
+  message that created the topic, so `reply_to_message.message_id` equals `message_thread_id`
+  even when the person replied to nothing. An app that handles replies must not take that one for
+  a reply.
 
 ## Environment variables
 

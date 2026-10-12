@@ -11,6 +11,8 @@ export interface RouteLookups {
   senderOf(chatId: number, messageId: number): string | undefined;
   /** Chat of a declared group, while it is known. */
   groupChat(group: string): number | undefined;
+  /** Forum topic a declared group gives this bot, when `chatId` is that group's chat. */
+  botThread(chatId: number): number | undefined;
 }
 
 export type Decision =
@@ -18,7 +20,7 @@ export type Decision =
   | { action: "prompt-reply"; classified: Classified; promptId: string }
   /** `replyTo`: the update replies to `messageId`, which `app` sent through the hub; only that app's event says so. */
   | { action: "deliver"; classified: Classified; apps: string[]; replyTo?: { app: string; messageId: number } }
-  | { action: "drop"; classified?: Classified; reason: "unsupported" | "unauthorized" | "unrouted" };
+  | { action: "drop"; classified?: Classified; reason: "unsupported" | "unauthorized" | "other-thread" | "unrouted" };
 
 /** Callback data of hub prompt buttons: "h:<promptId>:<version>:<optionIndex>". */
 export function promptCallbackData(promptId: string, version: number, index: number): string {
@@ -74,7 +76,8 @@ export function routeMatches(route: Route, classified: Classified, callbackData:
  *   2. hub prompt buttons (callback data "h:...") and replies to a text prompt;
  *   3. a non-command reply to a message an app sent through the hub goes back to that app;
  *   4. the bot's `routes`, in configuration order; a matching route whose `access` fails drops the update.
- *      A command replying to a message an app sent still carries `replyTo`, for that app's event;
+ *      A command replying to a message an app sent still carries `replyTo`, for that app's event.
+ *      In a group that gives the bot a forum topic, a message posted outside that topic is dropped first;
  *   5. nothing matched: dropped.
  */
 export function route(bot: BotConfig, update: TgUpdate, lookups: RouteLookups, botUsername?: string): Decision {
@@ -103,6 +106,10 @@ export function route(bot: BotConfig, update: TgUpdate, lookups: RouteLookups, b
     }
   }
 
+  if ((classified.kind === "message" || classified.kind === "edited_message") && chatId !== undefined) {
+    const thread = lookups.botThread(chatId);
+    if (thread !== undefined && classified.threadId !== thread) return { action: "drop", classified, reason: "other-thread" };
+  }
   for (const candidate of bot.routes) {
     if (!routeMatches(candidate, classified, callbackData, lookups)) continue;
     if (!isAllowed(bot, candidate.access, chatId, userId)) return { action: "drop", classified, reason: "unauthorized" };

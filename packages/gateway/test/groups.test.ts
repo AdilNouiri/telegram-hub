@@ -187,3 +187,74 @@ describe("named groups", () => {
     assert.equal(app.received.length, 2, "the group route delivers to both apps; the catch-all would deliver to one");
   });
 });
+
+describe("a group that gives a bot a forum topic", () => {
+  const TOPIC = 7;
+  let telegram: FakeTelegram;
+  let app: FakeApp;
+  let hub: TestHub | undefined;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startFakeApp();
+    hub = await startHub(telegram, baseConfig(app.url, { groups: { venture: { chatId: GROUP, bots: ["ops"], threads: { ops: TOPIC } } } }));
+  });
+  after(async () => {
+    await hub?.close();
+    await app.close();
+    await telegram.close();
+  });
+  beforeEach(() => {
+    app.received.length = 0;
+    telegram.calls.length = 0;
+  });
+
+  function running(): TestHub {
+    assert.ok(hub, "the hub started");
+    return hub;
+  }
+
+  it("sends the bot's messages to the group into its topic, unless the app names a topic", async () => {
+    const sdk = createTelegramHub({ url: running().url, appKey: APP_KEY, bot: "ops" });
+    await sdk.send({ group: "venture", text: "by key" });
+    await sdk.send({ chatId: String(GROUP), text: "by id" });
+    await sdk.send({ chatId: GROUP, text: "named topic", threadId: 3 });
+    await sdk.send({ chatId: OWNER, text: "private" });
+    await sdk.ask({ group: "venture", text: "prompt", options: ["Yes"] });
+    await sdk.broadcast({ chatIds: [GROUP, OWNER], params: { text: "broadcast" } });
+    await sdk.call("sendPhoto", { chat_id: GROUP, photo: "https://example.com/a.png" });
+    await sdk.call("editMessageText", { chat_id: GROUP, message_id: 100, text: "edited" });
+    await running().drain();
+
+    const sent = telegram.callsTo("sendMessage").map((call) => `${String(call.params.text)} -> ${String(call.params.chat_id)}/${String(call.params.message_thread_id)}`);
+    assert.deepEqual(sent.sort(), [
+      `broadcast -> ${GROUP}/${TOPIC}`,
+      `broadcast -> ${OWNER}/undefined`,
+      `by id -> ${GROUP}/${TOPIC}`,
+      `by key -> ${GROUP}/${TOPIC}`,
+      `named topic -> ${GROUP}/3`,
+      `private -> ${OWNER}/undefined`,
+      `prompt -> ${GROUP}/${TOPIC}`,
+    ]);
+    assert.equal(telegram.callsTo("sendPhoto")[0]?.params.message_thread_id, TOPIC);
+    assert.equal(telegram.callsTo("editMessageText")[0]?.params.message_thread_id, undefined, "an edit has no topic parameter");
+  });
+
+  it("delivers only the group messages posted in the bot's topic", async () => {
+    for (const update of [
+      messageUpdate("in the topic", { chatId: GROUP, threadId: TOPIC }),
+      messageUpdate("another topic", { chatId: GROUP, threadId: 3 }),
+      messageUpdate("General topic", { chatId: GROUP }),
+      messageUpdate("private chat"),
+    ]) {
+      assert.equal((await running().webhook(update)).status, 200);
+    }
+    await running().drain();
+    assert.deepEqual(app.events().map((event) => (event.message as { text?: string } | undefined)?.text), ["in the topic", "private chat"]);
+  });
+
+  it("shows each bot's topic in the group status", async () => {
+    const response = await running().api("GET", "/admin/groups", undefined, ADMIN_KEY);
+    assert.equal(response.body.result.groups[0].bots[0].thread, TOPIC);
+  });
+});

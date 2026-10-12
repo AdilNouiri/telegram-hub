@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import type { BotStatus, BroadcastResult, ChatId } from "@adilnouiri/telegram-hub-sdk";
 import { HUB_OWNED_METHODS, type BotConfig, type HubConfig } from "./config.ts";
 import { callTelegram, isSendingMethod, type HubContext } from "./context.ts";
-import { requireGroupChat } from "./groups.ts";
+import { botThread, requireGroupChat } from "./groups.ts";
 import { HttpError } from "./http.ts";
 import { recordSentMessages } from "./queue.ts";
 import { callbackPrefixesOf } from "./router.ts";
@@ -147,6 +147,13 @@ function splitMessage(params: Record<string, unknown>): Record<string, unknown>[
   });
 }
 
+/** Puts a message without a topic into the bot's topic, when it goes to a group that gives the bot one. */
+function withBotThread(ctx: HubContext, botName: string, method: string, params: Record<string, unknown>): Record<string, unknown> {
+  if (!isSendingMethod(method) || params.message_thread_id !== undefined) return params;
+  const thread = botThread(ctx, botName, params.chat_id);
+  return thread === undefined ? params : { ...params, message_thread_id: thread };
+}
+
 /** Replaces a `group` key by the group's chat as `chat_id`; Telegram itself knows no `group` parameter. */
 function withGroupChat(ctx: HubContext, params: Record<string, unknown>): Record<string, unknown> {
   if (params.group === undefined) return params;
@@ -159,8 +166,9 @@ export async function callMethod(ctx: HubContext, app: string, botName: string, 
   const method = allowedMethod(ctx.config, methodName);
   if (!method) throw new HttpError(403, `method ${methodName} is not allowed through the hub`);
   const bot = ctx.bots.get(botName)!.config;
-  const params = withGroupChat(ctx, body);
-  validateParams(bot, app, method, params);
+  const checked = withGroupChat(ctx, body);
+  validateParams(bot, app, method, checked);
+  const params = withBotThread(ctx, botName, method, checked);
   const calls = needsSplit(method, params) ? splitMessage(params) : [params];
   const results: unknown[] = [];
   for (const call of calls) {
@@ -183,8 +191,9 @@ export function broadcast(ctx: HubContext, app: string, botName: string, body: R
   const base = body.params as Record<string, unknown>;
   const perChat = chatIds.map((chatId: unknown) => {
     if (typeof chatId !== "number" && typeof chatId !== "string") throw new HttpError(400, "each chat id must be a number or an @username");
-    const params = { ...base, chat_id: chatId };
-    validateParams(bot, app, method, params);
+    const checked = { ...base, chat_id: chatId };
+    validateParams(bot, app, method, checked);
+    const params = withBotThread(ctx, botName, method, checked);
     return { chatId, calls: needsSplit(method, params) ? splitMessage(params) : [params] };
   });
   const broadcastId = randomBytes(9).toString("base64url");
