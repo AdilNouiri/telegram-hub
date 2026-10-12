@@ -69,8 +69,9 @@ and reported to the `alerts` chat.
 For each update: deduplication (`update_id`, then `callback_query.id`), routing, enqueueing,
 in **one** SQLite transaction. The webhook only answers 200 after the commit: if the hub
 goes down before that, Telegram resends the update and the deduplication absorbs any duplicate.
-The Telegram calls that follow (answering the click, editing the message) happen after the commit,
-without delaying the webhook response. In polling mode, the offset is only advanced after the commit.
+The Telegram calls that follow (answering the click, editing the message, creating a bot's forum
+topic) happen after the commit, without delaying the webhook response. In polling mode, the offset
+is only advanced after the commit.
 An update that the hub cannot process (an internal error in routing or enqueueing) is
 still marked as seen, the error is logged and exposed as the bot's last error
 in `/admin/metrics`, and the webhook answers 200: Telegram does not resend it in a loop and the
@@ -100,6 +101,21 @@ bits, single use, valid 24 hours, issued only through the admin API. A link give
 the chat (the bot's access lists still apply), and a configured `chatId` wins over a link, so the
 configuration stays the authority. A send to a group key is resolved to its chat id before the
 outbound checks, so it passes exactly the checks a send to that chat id would.
+
+In a group with topics, each bot gets a topic of its own, and the hub creates it rather than a
+person, so that nobody has to create topics by hand and copy their ids from Telegram links. The
+bot creates its own topic (`createForumTopic` with its token, which needs its `manage_topics`
+right), the same way an app that manages topics would through the hub. The two moments when the
+hub learns that a bot can have its topic are the ones it already handles: the add-link `/start`
+and the bot's own `my_chat_member`. Both are processed in the ingest transaction, while Telegram
+can only be called after the commit. So the transaction records a claim on the (group, bot, chat)
+topic, and only the update that recorded the claim makes the call; the call's result then replaces
+the claim with the topic's id or the reason it failed. Any other update, concurrent or after a
+restart, finds the claim or the id and does nothing. A claim still present at startup means the
+process stopped during the call; the hub cannot tell whether Telegram created the topic, so it
+marks the claim as interrupted and never retries it by itself, which keeps the guarantee of at most
+one topic. The ids live in the database like linked chat ids, and a configured `threads` entry wins
+over them, so the configuration stays the authority here too.
 
 ### Group administration with the user's account
 
@@ -208,6 +224,9 @@ Verified on the official pages on 2026-10-07 (Bot API 10.3, published on 24 Augu
 | administrator rights | the `can_*` fields and `is_anonymous` of `ChatMemberAdministrator`; `can_be_edited` says whether the bot may edit that member | https://core.telegram.org/bots/api#chatmemberadministrator |
 | group bot link | `t.me/<bot>?startgroup=<parameter>&admin=<rights>`: parameter up to 64 base64url characters, rights joined with `+` (`change_info`, `post_messages`, `edit_messages`, `delete_messages`, `restrict_members`, `invite_users`, `pin_messages`, `manage_topics`, `promote_members`, `manage_video_chats`, `anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`, `manage_direct_messages`, `manage_tags`); with `admin`, rights the bot already holds are kept and the new ones added | https://core.telegram.org/api/links#bot-links |
 | group `/start` | after a `startgroup` link, the group's update contains `/start@<bot> <parameter>` | https://core.telegram.org/bots/features#deep-linking |
+| `createForumTopic` (checked on 2026-10-12, Bot API 10.3) | creates a topic in a forum supergroup or in a private chat with a user; `chat_id`, `name` of 1 to 128 characters, optional `icon_color` and `icon_custom_emoji_id`; in a supergroup the bot must be an administrator with the `can_manage_topics` right; returns a `ForumTopic` (`message_thread_id`, `name`, `icon_color`…) | https://core.telegram.org/bots/api#createforumtopic, https://core.telegram.org/bots/api#forumtopic |
+| `can_manage_topics` (checked on 2026-10-12) | the administrator may create, rename, close and reopen forum topics; supergroups only | https://core.telegram.org/bots/api#chatmemberadministrator |
+| `is_forum` (checked on 2026-10-12) | field of `Chat`: true when the supergroup is a forum (has topics enabled) | https://core.telegram.org/bots/api#chat |
 | Bot API chat ids (checked on 2026-10-09) | a basic group is `-(its id)`, from `-999999999999` to `-1`; a supergroup or channel is `-(1000000000000 + its id)`, from `-1997852516352` to `-1000000000001` | https://core.telegram.org/api/bots/ids |
 | `channels.createChannel` | `megagroup` creates a supergroup, `forum` makes it a forum with topics; users only | https://core.telegram.org/method/channels.createChannel |
 | `channels.deleteChannel` | deletes a channel or supergroup; `CHAT_ADMIN_REQUIRED` without the rights, `CHANNEL_TOO_LARGE` above about 1000 members; users only | https://core.telegram.org/method/channels.deleteChannel |

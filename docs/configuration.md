@@ -59,7 +59,7 @@ check only the structure, without the environment variables).
       "chatId": -1001234567890,             //   optional: the group's chat id, once known (negative)
       "title": "Client",                    //   optional: a label for people
       "bots": ["ops"],                      //   optional: the bots expected in the group
-      "threads": { "ops": 7 }               //   optional: each bot's forum topic (see "One topic per bot")
+      "threads": { "ops": 7 }               //   optional: each bot's forum topic; the hub creates the missing ones (see "One topic per bot")
     }
   },
   "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
@@ -122,7 +122,8 @@ So put specific routes before general ones, and the catch-all route
 (`{ "app": "…" }`) last.
 
 Before these rules, the hub records the bot's own membership changes (see
-[Named groups](#named-groups)). Recording them does not change where the update goes. A
+[Named groups](#named-groups)), and may start creating the bot's forum topic
+([Topics the hub creates](#topics-the-hub-creates)). Neither changes where the update goes. A
 `/start@bot <token>` in a group whose token comes from `tg-hub groups add-link` links the group
 and reaches no app, whatever the access lists say.
 
@@ -193,6 +194,17 @@ expires after 24 hours. The `admin` values are the ones Telegram documents for b
 `anonymous`, `manage_chat`, `post_stories`, `edit_stories`, `delete_stories`,
 `manage_direct_messages`, `manage_tags` (https://core.telegram.org/api/links#bot-links).
 
+For a group with topics, ask for `manage_topics`: it is the right the hub needs to create the bot's
+topic when the `/start` arrives ([Topics the hub creates](#topics-the-hub-creates)).
+
+```bash
+tg-hub groups add-link client_notify venture --admin manage_topics
+```
+
+A bot that is not in the group yet joins as an administrator with that right only. `add-link`
+does not add the right by itself: when it issues the link, the hub cannot know which group the
+person will pick, nor whether that group has topics.
+
 - A configured `chatId` always wins over a linked chat. `tg-hub groups` shows where the chat id
   comes from (`chatIdSource`: `config` or `link`), and `linkedChatId` when a link points
   elsewhere than the configured chat.
@@ -209,15 +221,20 @@ expires after 24 hours. The `admin` values are the ones Telegram documents for b
 
 ### One topic per bot
 
-A supergroup with topics turned on can give each of its bots a topic of its own: the group then
-works like a folder, with one topic per project. `threads` maps a bot of the group (listed in
-`bots`) to the id of its topic, the `message_thread_id`:
+A supergroup with topics turned on (a forum) can give each of its bots a topic of its own: the
+group then works like a folder, with one topic per project. The hub creates each bot's topic by
+itself ([Topics the hub creates](#topics-the-hub-creates)). `threads` sets it in the configuration
+instead: it maps a bot of the group (listed in `bots`) to the id of its topic, the
+`message_thread_id`:
 
 ```json
 "groups": {
   "venture": { "chatId": -1001234567890, "title": "Venture", "bots": ["studio", "agents"], "threads": { "studio": 3, "agents": 5 } }
 }
 ```
+
+A bot's topic is its `threads` entry when it has one, otherwise the topic the hub created for it in
+the group's chat. Everything below applies to both.
 
 - **Sending**: a message the bot sends to the group's chat without a topic goes to the bot's
   topic, so an app needs no topic setting of its own. A topic given by the app wins
@@ -231,12 +248,54 @@ works like a folder, with one topic per project. `threads` maps a bot of the gro
   receives every message (https://core.telegram.org/bots/features#privacy-mode). Make the bot an
   administrator when its app reads plain text; it needs no right to post. The topic filter then
   keeps the other topics' messages away from it.
-- **The topic's id**: it is the number after the chat in the link of a message in the topic,
-  `https://t.me/c/<chat>/<topic>/<message>`.
+- **The topic's id**, for a `threads` entry written by hand: it is the number after the chat in
+  the link of a message in the topic, `https://t.me/c/<chat>/<topic>/<message>`.
 - **Replies in a topic**: Telegram marks every message posted in a topic as a reply to the
   message that created the topic, so `reply_to_message.message_id` equals `message_thread_id`
   even when the person replied to nothing. An app that handles replies must not take that one for
   a reply.
+
+#### Topics the hub creates
+
+When a bot of a declared group is in the group's chat, the chat is a forum, the bot is an
+administrator with the `manage_topics` right, and the bot has no topic there yet, the hub creates
+the topic with the bot's own token (`createForumTopic`). It names the topic after the bot (its
+Telegram name, `first_name` in `getMe`) and keeps the topic's id in its database. The bots of a
+group are the ones its `bots` lists and the ones `tg-hub groups add-link` linked to it.
+
+- **When**: when the add-link `/start` links the group to its chat, and when Telegram reports a
+  change of the bot's own membership in the group's chat (`my_chat_member`): the bot is added,
+  promoted to administrator, or given new rights.
+- **Once**: the hub records that it is creating the topic in the same transaction that takes the
+  update, and calls Telegram after that transaction commits. An update that arrives while the call
+  is running, or once the topic exists, creates nothing; the record is in the database, so this
+  also holds across restarts. If the hub stops while the call is running, it cannot know whether
+  Telegram created the topic, so it does not try again by itself; `tg-hub groups` says so in
+  `threadError`.
+- **Which chat**: a topic belongs to the chat it was created in, and the hub does not use it in
+  another one. If the group's chat changes (a new link, a new `chatId`), the next link or
+  membership change in the new chat creates a new topic there.
+- **No topic**: a bot without the right, or a refusal from Telegram, leaves the bot without a
+  topic. The hub logs a warning with the reason, posts nothing in the group, and `tg-hub groups`
+  shows `"thread": null` with the reason in `threadError`. The next change of the bot's membership
+  tries again, for example promoting it with `manage_topics`. A chat without topics gets no topic
+  and no warning.
+- **Status**: `tg-hub groups` shows each bot's `thread` and where it comes from, `threadSource`:
+  `config` for a `threads` entry, `stored` for a topic the hub created, `null` when the bot has none.
+- **Keeping the ids**: like linked chat ids, the created topics' ids live only in the hub's
+  database. That database sits on the persistent disk (`HUB_DB_PATH`; a volume mounted on `/data`
+  with the Docker image and on Railway, see [deployment.md](deployment.md)), so it survives
+  restarts and redeploys, but not the loss of that disk. After the JSON, `tg-hub groups` prints,
+  for each group whose topics are only in the database, the settings to paste into that group's
+  entry in the configuration:
+
+  ```
+  groups.venture: topics kept only in the hub's database; to keep them in the configuration, set in groups.venture:
+    "threads": {"studio":3,"agents":5}
+  ```
+
+  When a bot with a stored topic is not in the group's `bots`, the line starts with the `bots` list
+  that includes it, since the configuration accepts a `threads` entry only for a listed bot.
 
 ## Environment variables
 

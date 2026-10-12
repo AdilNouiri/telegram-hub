@@ -65,6 +65,34 @@ describe("tg-hub", () => {
     await assert.rejects(run(["groups", "rename", "notify", "client"], withFetch), UsageError);
   });
 
+  it("groups prints the topics kept only in the hub's database as configuration to paste", async () => {
+    const result = {
+      groups: [
+        {
+          key: "venture",
+          chatId: -1001234567890,
+          chatIdSource: "config",
+          bots: [
+            { bot: "studio", expected: true, thread: 3, threadSource: "config", status: "administrator" },
+            { bot: "alerts", expected: true, thread: null, threadSource: null, status: "member" },
+            { bot: "agents", expected: false, thread: 5, threadSource: "stored", status: "administrator" },
+          ],
+        },
+        { key: "agency", chatId: -1009876543210, chatIdSource: "link", bots: [{ bot: "agency_ops", expected: true, thread: 8, threadSource: "stored", status: "administrator" }] },
+        { key: "client", chatId: -1001111111111, chatIdSource: "config", bots: [{ bot: "client_notify", expected: true, thread: 4, threadSource: "config", status: "member" }] },
+      ],
+      chats: {},
+    };
+    const session = io({ HUB_URL: "http://hub.test", HUB_ADMIN_KEY: "admin-key" });
+    const fakeFetch = (async () => Response.json({ ok: true, result })) as unknown as typeof fetch;
+    assert.equal(await run(["groups"], { ...session.io, fetch: fakeFetch }), 0);
+    assert.deepEqual(JSON.parse(session.lines[0]!), result);
+    const lines = session.lines.slice(1).join("\n").split("\n");
+    assert.ok(lines.includes(`  "bots": ["studio","alerts","agents"], "threads": {"studio":3,"agents":5}`), lines.join("\n"));
+    assert.ok(lines.includes(`  "threads": {"agency_ops":8}`), lines.join("\n"));
+    assert.ok(!lines.some((line) => line.includes("client")), "a group whose topics are all in the configuration needs nothing");
+  });
+
   it("admin commands need HUB_URL and HUB_ADMIN_KEY", async () => {
     await assert.rejects(run(["metrics"], io().io), UsageError);
     await assert.rejects(run(["frobnicate"], io().io), /unknown command/);

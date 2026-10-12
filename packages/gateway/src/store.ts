@@ -60,6 +60,18 @@ export interface BotChatRow {
   changed_at: number;
 }
 
+/** The forum topic the hub creates for a bot of a declared group, in the group's chat. */
+export interface GroupTopicRow {
+  group_key: string;
+  bot: string;
+  chat_id: number;
+  /** creating: the createForumTopic call is running; created: `thread_id` is the topic; failed: the last attempt failed; interrupted: the hub stopped during the call. */
+  status: "creating" | "created" | "failed" | "interrupted";
+  thread_id: number | null;
+  error: string | null;
+  changed_at: number;
+}
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS seen (
   bot TEXT NOT NULL,
@@ -138,6 +150,22 @@ CREATE TABLE IF NOT EXISTS group_chats (
   chat_id INTEGER NOT NULL,
   linked_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS group_bots (
+  group_key TEXT NOT NULL,
+  bot TEXT NOT NULL,
+  linked_at INTEGER NOT NULL,
+  PRIMARY KEY (group_key, bot)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS group_topics (
+  group_key TEXT NOT NULL,
+  bot TEXT NOT NULL,
+  chat_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  thread_id INTEGER,
+  error TEXT,
+  changed_at INTEGER NOT NULL,
+  PRIMARY KEY (group_key, bot, chat_id)
+) WITHOUT ROWID;
 `;
 
 /**
@@ -396,6 +424,10 @@ export class Store {
     return this.all<BotChatRow>("SELECT * FROM bot_chats ORDER BY bot, chat_id");
   }
 
+  botChat(bot: string, chatId: number): BotChatRow | undefined {
+    return this.get<BotChatRow>("SELECT * FROM bot_chats WHERE bot = ? AND chat_id = ?", bot, chatId);
+  }
+
   // -- group links ----------------------------------------------------------
 
   createGroupLinkToken(link: { token: string; group: string; bot: string; expiresAt: number }): void {
@@ -418,6 +450,59 @@ export class Store {
 
   linkedGroupChat(group: string): number | undefined {
     return this.get<{ chat_id: number }>("SELECT chat_id FROM group_chats WHERE group_key = ?", group)?.chat_id;
+  }
+
+  /** Records that a link token issued for `bot` linked `group`, which makes the bot one of the group's bots. */
+  linkGroupBot(group: string, bot: string, now: number): void {
+    this.run("INSERT INTO group_bots (group_key, bot, linked_at) VALUES (?, ?, ?) ON CONFLICT (group_key, bot) DO UPDATE SET linked_at = excluded.linked_at", group, bot, now);
+  }
+
+  isGroupBotLinked(group: string, bot: string): boolean {
+    return this.get("SELECT 1 FROM group_bots WHERE group_key = ? AND bot = ?", group, bot) !== undefined;
+  }
+
+  // -- forum topics the hub creates -----------------------------------------
+
+  groupTopic(group: string, bot: string, chatId: number): GroupTopicRow | undefined {
+    return this.get<GroupTopicRow>("SELECT * FROM group_topics WHERE group_key = ? AND bot = ? AND chat_id = ?", group, bot, chatId);
+  }
+
+  /**
+   * Marks the bot's topic in the chat as being created, when nothing is recorded yet or the last attempt
+   * failed; `retryInterrupted` also takes over an attempt the hub stopped during. Returns false when the
+   * topic exists or another attempt owns it, so at most one createForumTopic call runs for it.
+   */
+  claimGroupTopic(group: string, bot: string, chatId: number, now: number, retryInterrupted: boolean): boolean {
+    const result = this.run(
+      `INSERT INTO group_topics (group_key, bot, chat_id, status, thread_id, error, changed_at) VALUES (?, ?, ?, 'creating', NULL, NULL, ?)
+       ON CONFLICT (group_key, bot, chat_id) DO UPDATE SET status = 'creating', error = NULL, changed_at = excluded.changed_at
+       WHERE group_topics.status = 'failed' OR (? AND group_topics.status = 'interrupted')`,
+      group,
+      bot,
+      chatId,
+      now,
+      retryInterrupted ? 1 : 0,
+    );
+    return result.changes > 0;
+  }
+
+  /** Records the outcome of an attempt that `claimGroupTopic` started. */
+  finishGroupTopic(group: string, bot: string, chatId: number, outcome: { thread: number } | { error: string }, now: number): void {
+    this.run(
+      "UPDATE group_topics SET status = ?, thread_id = ?, error = ?, changed_at = ? WHERE group_key = ? AND bot = ? AND chat_id = ? AND status = 'creating'",
+      "thread" in outcome ? "created" : "failed",
+      "thread" in outcome ? outcome.thread : null,
+      "error" in outcome ? outcome.error : null,
+      now,
+      group,
+      bot,
+      chatId,
+    );
+  }
+
+  /** Marks the attempts left running by a previous process as interrupted: their topic may or may not exist. Call it at startup. */
+  interruptGroupTopics(now: number): void {
+    this.run("UPDATE group_topics SET status = 'interrupted', changed_at = ? WHERE status = 'creating'", now);
   }
 
   // -- misc -----------------------------------------------------------------

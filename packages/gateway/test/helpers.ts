@@ -42,6 +42,7 @@ export async function startFakeTelegram() {
   const calls: TelegramCall[] = [];
   const pendingUpdates: TgUpdate[] = [];
   const failures = new Map<string, { error_code: number; description: string; retry_after?: number }[]>();
+  const held = new Map<string, Promise<void>>();
   let webhookInfo: Record<string, unknown> = { url: "", pending_update_count: 0 };
   let nextMessageId = 100;
   const server = createServer(async (req, res) => {
@@ -77,6 +78,7 @@ export async function startFakeTelegram() {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(payload));
     };
+    await held.get(method);
     const failure = failures.get(method)?.shift();
     if (failure) {
       const { retry_after, ...rest } = failure;
@@ -101,6 +103,9 @@ export async function startFakeTelegram() {
         return reply({ ok: true, result: { file_id: params.file_id, file_unique_id: "u1", file_size: 11, file_path: "documents/file_1.bin" } });
       case "sendMediaGroup":
         return reply({ ok: true, result: [message(), message()] });
+      case "createForumTopic":
+        // A topic's id is the id of the service message that creates it.
+        return reply({ ok: true, result: { message_thread_id: nextMessageId++, name: params.name, icon_color: 7322096 } });
       case "editMessageText":
       case "editMessageReplyMarkup":
         return reply({ ok: true, result: { message_id: params.message_id, chat, date: 0, text: params.text } });
@@ -117,6 +122,15 @@ export async function startFakeTelegram() {
     /** Makes the next call(s) to `method` fail with these errors, in order. */
     failNext(method: string, ...errors: { error_code: number; description: string; retry_after?: number }[]) {
       failures.set(method, [...(failures.get(method) ?? []), ...errors]);
+    },
+    /** Holds the answers to `method` (the calls are recorded) until the returned function is called. */
+    hold(method: string): () => void {
+      let release = () => {};
+      held.set(method, new Promise<void>((resolve) => (release = resolve)));
+      return () => {
+        held.delete(method);
+        release();
+      };
     },
     /** Replaces what getWebhookInfo answers. */
     setWebhookInfo(info: Record<string, unknown>) {
@@ -206,11 +220,11 @@ export interface TestHub {
   close(): Promise<void>;
 }
 
-export async function startHub(telegram: FakeTelegram, rawConfig: unknown, env: Record<string, string> = ENV, now?: () => number): Promise<TestHub> {
+export async function startHub(telegram: FakeTelegram, rawConfig: unknown, env: Record<string, string> = ENV, now?: () => number, dbPath = ":memory:"): Promise<TestHub> {
   const logs: string[] = [];
   const config = parseConfig(rawConfig, env);
   const hub = createHub(config, {
-    dbPath: ":memory:",
+    dbPath,
     telegramApiUrl: telegram.url,
     logger: createLogger("debug", (line) => logs.push(line)),
     pollTimeoutSeconds: 1,

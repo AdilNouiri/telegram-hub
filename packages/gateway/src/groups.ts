@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
-import type { TgChatMember, TgUpdate } from "@adilnouiri/telegram-hub-sdk";
+import type { TgChat, TgChatMember, TgUpdate } from "@adilnouiri/telegram-hub-sdk";
+import type { GroupConfig } from "./config.ts";
 import { callTelegram, type HubContext } from "./context.ts";
 import { parseCommand } from "./events.ts";
 import { HttpError } from "./http.ts";
-import type { BotChatRow } from "./store.ts";
+import type { Effect } from "./prompts.ts";
+import type { BotChatRow, GroupTopicRow } from "./store.ts";
 
 /** Values of the `admin` parameter of a startgroup link: https://core.telegram.org/api/links#bot-links */
 export const STARTGROUP_ADMIN_RIGHTS = [
@@ -38,12 +40,14 @@ function adminRights(member: TgChatMember): string[] | null {
 }
 
 /**
- * Records the bot's own membership changes (my_chat_member) in groups, supergroups and channels.
+ * Records the bot's own membership changes (my_chat_member) in groups, supergroups and channels, and starts
+ * creating the bot's forum topic in each declared group it belongs to (`claimTopic`).
  * Runs in the ingest transaction, before the access checks: a group that is being set up is in no access list yet.
+ * Returns the Telegram calls to make once the transaction has committed.
  */
-export function trackMembership(ctx: HubContext, botName: string, update: TgUpdate): void {
+export function trackMembership(ctx: HubContext, botName: string, update: TgUpdate, now: number): Effect[] {
   const change = update.my_chat_member;
-  if (!change || change.chat.type === "private") return;
+  if (!change || change.chat.type === "private") return [];
   const rights = adminRights(change.new_chat_member);
   ctx.store.recordBotChat({
     bot: botName,
@@ -54,31 +58,84 @@ export function trackMembership(ctx: HubContext, botName: string, update: TgUpda
     rights: rights === null ? null : JSON.stringify(rights),
     changed_at: change.date * 1000,
   });
+  const member = { status: change.new_chat_member.status, rights };
+  return [...ctx.config.groups.values()]
+    .filter((group) => group.bots.includes(botName) || ctx.store.isGroupBotLinked(group.key, botName))
+    .flatMap((group) => claimTopic(ctx, botName, group, change.chat, member, now));
 }
 
 /**
- * Links a group to the chat where the bot receives "/start@bot <token>" with a token from
- * `createGroupLink`. Runs in the ingest transaction, before the access checks, like `trackMembership`.
- * Returns true when the update carried a hub link token, which no app receives.
+ * Links a group to the chat where the bot receives "/start@bot <token>" with a token from `createGroupLink`,
+ * and starts creating the bot's forum topic there (`claimTopic`). Runs in the ingest transaction, before the
+ * access checks, like `trackMembership`. Returns undefined when the update carries no hub link token; otherwise
+ * no app receives it, and the result lists the Telegram calls to make once the transaction has committed.
  */
-export function linkGroup(ctx: HubContext, botName: string, update: TgUpdate, botUsername: string | undefined, now: number): boolean {
+export function linkGroup(ctx: HubContext, botName: string, update: TgUpdate, botUsername: string | undefined, now: number): Effect[] | undefined {
   const message = update.message;
-  if (!message || (message.chat.type !== "group" && message.chat.type !== "supergroup")) return false;
+  if (!message || (message.chat.type !== "group" && message.chat.type !== "supergroup")) return undefined;
   const command = parseCommand(message.text, botUsername);
-  if (command?.command !== "start" || !command.args.startsWith(LINK_TOKEN_PREFIX)) return false;
+  if (command?.command !== "start" || !command.args.startsWith(LINK_TOKEN_PREFIX)) return undefined;
   const link = ctx.store.takeGroupLinkToken(command.args, botName);
   const group = link && link.expires_at > now ? ctx.config.groups.get(link.group_key) : undefined;
   if (!group) {
     ctx.log.warn("group link refused: unknown, used or expired token", { bot: botName, chat: message.chat.id });
-    return true;
+    return [];
   }
   ctx.store.linkGroupChat(group.key, message.chat.id, now);
+  ctx.store.linkGroupBot(group.key, botName, now);
   ctx.store.recordBotPresent({ bot: botName, chat_id: message.chat.id, type: message.chat.type, title: message.chat.title ?? null, changed_at: message.date * 1000 });
   ctx.log.info("group linked", { bot: botName, group: group.key, chat: message.chat.id });
   if (group.chatId !== undefined && group.chatId !== message.chat.id) {
     ctx.log.warn("group linked to another chat than its configured chatId, which stays in use", { group: group.key, chat: message.chat.id, configured: group.chatId });
   }
-  return true;
+  // A message carries no rights: they come from the bot's last my_chat_member in this chat.
+  const member = ctx.store.botChat(botName, message.chat.id)!;
+  return claimTopic(ctx, botName, group, message.chat, { status: member.status, rights: member.rights === null ? null : (JSON.parse(member.rights) as string[]) }, now);
+}
+
+/**
+ * Starts creating the bot's forum topic in a declared group when the bot is in the group's chat, the chat has
+ * topics and the bot has no topic there yet. Runs in the ingest transaction: the claim it records keeps any later
+ * update from starting a second creation. A bot without the manage_topics right gets no topic, and the reason is
+ * kept for `tg-hub groups`.
+ */
+function claimTopic(ctx: HubContext, botName: string, group: GroupConfig, chat: TgChat, member: { status: string; rights: string[] | null }, now: number): Effect[] {
+  if (chat.is_forum !== true || member.status === "left" || member.status === "kicked") return [];
+  if (groupChatId(ctx, group.key) !== chat.id || groupThread(ctx, group, botName, chat.id) !== undefined) return [];
+  if (!ctx.store.claimGroupTopic(group.key, botName, chat.id, now, false)) return [];
+  if (!member.rights?.includes("can_manage_topics")) {
+    const reason = "the bot is not an administrator with the manage_topics right";
+    ctx.store.finishGroupTopic(group.key, botName, chat.id, { error: reason }, now);
+    ctx.log.warn("no forum topic for the bot", { bot: botName, group: group.key, chat: chat.id, reason });
+    return [];
+  }
+  return [
+    async () => {
+      try {
+        await createTopic(ctx, botName, group.key, chat.id, undefined);
+      } catch (error) {
+        ctx.log.warn("no forum topic for the bot", { bot: botName, group: group.key, chat: chat.id, reason: (error as Error).message });
+      }
+    },
+  ];
+}
+
+/**
+ * Creates the bot's forum topic, named after the bot unless `name` is given, and records the outcome of the
+ * attempt `claimGroupTopic` started (createForumTopic: https://core.telegram.org/bots/api#createforumtopic).
+ */
+async function createTopic(ctx: HubContext, botName: string, groupKey: string, chatId: number, name: string | undefined): Promise<number> {
+  try {
+    const bot = ctx.bots.get(botName)!;
+    const topicName = name ?? (bot.firstName ??= (await callTelegram<{ first_name: string }>(ctx, botName, "getMe", {})).first_name);
+    const topic = await callTelegram<{ message_thread_id: number }>(ctx, botName, "createForumTopic", { chat_id: chatId, name: topicName }, { retryFloodWait: true });
+    ctx.store.finishGroupTopic(groupKey, botName, chatId, { thread: topic.message_thread_id }, ctx.now());
+    ctx.log.info("forum topic created", { bot: botName, group: groupKey, chat: chatId, thread: topic.message_thread_id });
+    return topic.message_thread_id;
+  } catch (error) {
+    ctx.store.finishGroupTopic(groupKey, botName, chatId, { error: (error as Error).message }, ctx.now());
+    throw error;
+  }
 }
 
 /** The chat of a declared group: its configured `chatId`, else the chat a link attached it to. */
@@ -88,12 +145,21 @@ export function groupChatId(ctx: HubContext, key: string): number | undefined {
   return group.chatId ?? ctx.store.linkedGroupChat(key);
 }
 
+/** The bot's forum topic in a declared group: its configured `threads` entry wins over the topic the hub created in `chatId`. */
+function groupThread(ctx: HubContext, group: GroupConfig, botName: string, chatId: number | undefined): { thread: number; source: "config" | "stored" } | undefined {
+  const configured = group.threads?.get(botName);
+  if (configured !== undefined) return { thread: configured, source: "config" };
+  const stored = chatId === undefined ? undefined : ctx.store.groupTopic(group.key, botName, chatId);
+  return stored?.status === "created" && stored.thread_id !== null ? { thread: stored.thread_id, source: "stored" } : undefined;
+}
+
 /** The forum topic a declared group gives `botName`, when `chatId` is that group's chat. */
 export function botThread(ctx: HubContext, botName: string, chatId: unknown): number | undefined {
   if (typeof chatId !== "number") return undefined;
   for (const group of ctx.config.groups.values()) {
-    const thread = group.threads?.get(botName);
-    if (thread !== undefined && groupChatId(ctx, group.key) === chatId) return thread;
+    if (groupChatId(ctx, group.key) !== chatId) continue;
+    const thread = groupThread(ctx, group, botName, chatId);
+    if (thread !== undefined) return thread.thread;
   }
   return undefined;
 }
@@ -142,6 +208,13 @@ function membership(row: BotChatRow) {
   return { status: row.status, rights: row.rights === null ? null : (JSON.parse(row.rights) as string[]), changedAt: new Date(row.changed_at).toISOString() };
 }
 
+/** Why a bot has no topic after the hub tried to create one. */
+function topicError(row: GroupTopicRow | undefined, botName: string): string | undefined {
+  if (row?.status === "failed") return row.error ?? undefined;
+  if (row?.status === "interrupted") return `the hub stopped while it was creating the topic: if the group has it, put its id in threads.${botName}`;
+  return undefined;
+}
+
 /** The declared groups with the state of their bots, and every group or channel each bot is in. */
 export function groupsStatus(ctx: HubContext) {
   const rows = ctx.store.botChats();
@@ -160,8 +233,16 @@ export function groupsStatus(ctx: HubContext) {
       ...(group.chatId !== undefined && linked !== undefined && linked !== group.chatId ? { linkedChatId: linked } : {}),
       bots: names.map((bot) => {
         const row = inChat.find((candidate) => candidate.bot === bot);
-        const thread = group.threads?.get(bot);
-        return { bot, expected: group.bots.includes(bot), ...(thread === undefined ? {} : { thread }), ...(row ? membership(row) : { status: "unknown" }) };
+        const thread = groupThread(ctx, group, bot, chatId);
+        const error = thread === undefined && chatId !== undefined ? topicError(ctx.store.groupTopic(group.key, bot, chatId), bot) : undefined;
+        return {
+          bot,
+          expected: group.bots.includes(bot),
+          thread: thread?.thread ?? null,
+          threadSource: thread?.source ?? null,
+          ...(error === undefined ? {} : { threadError: error }),
+          ...(row ? membership(row) : { status: "unknown" }),
+        };
       }),
     };
   });

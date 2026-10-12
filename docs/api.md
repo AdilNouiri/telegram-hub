@@ -698,11 +698,11 @@ must be allowed to use the bot, and the chat must be in the bot's `access.chats`
 Errors: 400 when both `chat_id` and `group` are given, 404 for an undeclared group, 409 while the
 group's chat is not known. `broadcast` takes chat ids only.
 
-When the group gives the bot a forum topic (`threads` in the configuration, see
-[One topic per bot](configuration.md#one-topic-per-bot)), a message sent to the group's chat
-without `message_thread_id` (or `threadId` for a prompt) goes to the bot's topic. This applies to
-every sending method, to prompts and to broadcasts, whether the app names the chat by its id or
-by the group key. A `message_thread_id` given by the app always wins.
+When the group gives the bot a forum topic (`threads` in the configuration, or the topic the hub
+created for the bot, see [One topic per bot](configuration.md#one-topic-per-bot)), a message sent
+to the group's chat without `message_thread_id` (or `threadId` for a prompt) goes to the bot's
+topic. This applies to every sending method, to prompts and to broadcasts, whether the app names
+the chat by its id or by the group key. A `message_thread_id` given by the app always wins.
 
 ### Uploading files
 
@@ -805,13 +805,19 @@ The `tg-hub` CLI wraps these calls (`HUB_URL`, `HUB_ADMIN_KEY`): `tg-hub bots`,
   "groups": [
     {
       "key": "client", "title": "Client", "chatId": -1001234567890, "chatIdSource": "config",
-      "bots": [{ "bot": "ops", "expected": true, "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z" }]
+      "bots": [
+        { "bot": "ops", "expected": true, "thread": 12, "threadSource": "stored", "status": "administrator", "rights": ["can_manage_topics"], "changedAt": "2026-10-09T08:00:00.000Z" },
+        { "bot": "client_notify", "expected": true, "thread": null, "threadSource": null, "threadError": "the bot is not an administrator with the manage_topics right", "status": "member", "rights": null, "changedAt": "2026-10-09T08:05:00.000Z" }
+      ]
     },
-    { "key": "venture", "chatId": null, "chatIdSource": null, "bots": [{ "bot": "ops", "expected": true, "status": "unknown" }] }
+    { "key": "venture", "chatId": null, "chatIdSource": null, "bots": [{ "bot": "ops", "expected": true, "thread": null, "threadSource": null, "status": "unknown" }] }
   ],
   "chats": {
     "ops": [
-      { "chatId": -1001234567890, "title": "Client", "type": "supergroup", "status": "administrator", "rights": ["can_delete_messages"], "changedAt": "2026-10-09T08:00:00.000Z", "group": "client" }
+      { "chatId": -1001234567890, "title": "Client", "type": "supergroup", "status": "administrator", "rights": ["can_manage_topics"], "changedAt": "2026-10-09T08:00:00.000Z", "group": "client" }
+    ],
+    "client_notify": [
+      { "chatId": -1001234567890, "title": "Client", "type": "supergroup", "status": "member", "rights": null, "changedAt": "2026-10-09T08:05:00.000Z", "group": "client" }
     ]
   }
 }
@@ -823,3 +829,10 @@ seen the bot join that group. `rights` lists the `can_*` fields (and `is_anonymo
 true while the bot is an administrator. `expected` says whether the group's `bots` lists the bot.
 `chatIdSource` is `config`, `link` (learnt from an `add-link` link) or `null` while the chat is
 not known; `linkedChatId` appears when a link points elsewhere than the configured `chatId`.
+`thread` is the bot's forum topic in the group, or `null` when it has none; `threadSource` is
+`config` (a `threads` entry), `stored` (a topic the hub created, see
+[Topics the hub creates](configuration.md#topics-the-hub-creates)) or `null`. `threadError` appears
+when the bot has no topic and the hub's last attempt to create one failed or was interrupted, with
+the reason.
+`tg-hub groups` prints this JSON, then the `threads` settings that would keep the stored topics in
+the configuration.

@@ -22,7 +22,8 @@ Admin (needs HUB_URL and HUB_ADMIN_KEY)
   queue [--status dead] [--app name]   list jobs (default: dead letters)
   replay [--id N] [--app name]         put dead jobs back in the queue
   metrics                      counters, queue depth, last errors
-  groups                       declared groups, and the groups and channels each bot is in
+  groups                       declared groups, and the groups and channels each bot is in, then the
+                               threads settings that keep the topics the hub created in the configuration
   groups add-link <bot> <group> [--admin rights]
                                print a single-use link that adds the bot to a group and links it to <group>;
                                rights joined with +, e.g. delete_messages+pin_messages
@@ -81,6 +82,29 @@ function withPlaceholders(path: string, env: Io["env"]): Io["env"] {
 function flag(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : undefined;
+}
+
+interface GroupStatus {
+  key: string;
+  bots: { bot: string; expected: boolean; thread?: number | null; threadSource?: string | null }[];
+}
+
+/**
+ * The `groups.<key>` settings that keep, in the configuration, the topics the hub created and holds only in its
+ * database. A bot needs to be in `bots` for its `threads` entry to be accepted.
+ */
+function storedTopicSettings(groups: GroupStatus[]): string[] {
+  const lines: string[] = [];
+  for (const group of groups) {
+    const withThread = group.bots.filter((bot) => typeof bot.thread === "number");
+    if (!withThread.some((bot) => bot.threadSource === "stored")) continue;
+    const threads = JSON.stringify(Object.fromEntries(withThread.map((bot) => [bot.bot, bot.thread])));
+    const bots = group.bots.filter((bot) => bot.expected || typeof bot.thread === "number").map((bot) => bot.bot);
+    const missing = withThread.some((bot) => !bot.expected);
+    lines.push(`groups.${group.key}: topics kept only in the hub's database; to keep them in the configuration, set in groups.${group.key}:`);
+    lines.push(`  ${missing ? `"bots": ${JSON.stringify(bots)}, ` : ""}"threads": ${threads}`);
+  }
+  return lines;
 }
 
 async function admin(io: Io, method: string, path: string, body?: unknown): Promise<unknown> {
@@ -174,7 +198,10 @@ export async function run(args: string[], io: Io): Promise<number> {
     case "groups": {
       const [action, bot, group] = rest;
       if (action === undefined) {
-        print(await admin(io, "GET", "/admin/groups"));
+        const status = (await admin(io, "GET", "/admin/groups")) as { groups: GroupStatus[] };
+        print(status);
+        const settings = storedTopicSettings(status.groups);
+        if (settings.length > 0) print(settings.join("\n"));
         return 0;
       }
       if ((action !== "add-link" && action !== "leave") || !bot || !group) {

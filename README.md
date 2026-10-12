@@ -28,8 +28,9 @@ What the hub takes care of:
   with handling of `429 retry_after`;
 - **named groups**: groups known by a key (`client`, `venture`), to send to
   (`hub.send({ group: "client", text })`) and to route by, and a record of the groups and
-  channels each bot is in, with its status and rights (`tg-hub groups`); a group with topics can
-  give each bot its own topic, where its messages go and from where it reads;
+  channels each bot is in, with its status and rights (`tg-hub groups`); a group with topics
+  gives each bot its own topic, which the hub creates when the bot joins, where its messages go
+  and from where it reads;
 - **group administration from your machine** (`tg-group-admin`, a separate tool using your own
   Telegram account): create and delete groups, add, remove or move bots, and print the
   configuration lines for the hub.
