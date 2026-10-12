@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { AnswerEvent, CreatePromptRequest, PromptOption, PromptStatus, TgMessage, TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { callTelegram, type HubContext } from "./context.ts";
 import { baseEvent, extractFiles, type Classified } from "./events.ts";
-import { requireGroupChat } from "./groups.ts";
+import { botThread, requireGroupChat } from "./groups.ts";
 import { HttpError } from "./http.ts";
 import { checkOutboundChat, numericChatId, requireText } from "./outbound.ts";
 import { recordSentMessages } from "./queue.ts";
@@ -107,7 +107,8 @@ export async function createPrompt(ctx: HubContext, app: string, botName: string
       : { force_reply: true, ...(request.input.placeholder ? { input_field_placeholder: String(request.input.placeholder).slice(0, 64) } : {}) };
   const params: Record<string, unknown> = { chat_id: chatId, text: request.text, reply_markup: replyMarkup };
   if (request.parseMode) params.parse_mode = request.parseMode;
-  if (request.threadId !== undefined) params.message_thread_id = request.threadId;
+  const threadId = request.threadId ?? botThread(ctx, botName, chatId);
+  if (threadId !== undefined) params.message_thread_id = threadId;
   if (request.silent) params.disable_notification = true;
   if (request.replyToMessageId !== undefined) params.reply_parameters = { message_id: request.replyToMessageId };
 

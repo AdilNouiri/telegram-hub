@@ -128,7 +128,8 @@ export async function run(args: string[], io: Io): Promise<number> {
           print(`  app ${app.name}: bots [${app.bots.join(", ")}], ${app.deliveryUrl ? `events to ${app.deliveryUrl}` : "send-only"}`);
         }
         for (const group of config.groups.values()) {
-          print(`  group ${group.key}: ${group.chatId === undefined ? "chat id not set" : `chat ${group.chatId}`}, bots [${group.bots.join(", ")}]`);
+          const threads = [...(group.threads ?? [])].map(([bot, thread]) => `${bot} in topic ${thread}`);
+          print(`  group ${group.key}: ${group.chatId === undefined ? "chat id not set" : `chat ${group.chatId}`}, bots [${group.bots.join(", ")}]${threads.length > 0 ? `, ${threads.join(", ")}` : ""}`);
         }
         return 0;
       } catch (error) {

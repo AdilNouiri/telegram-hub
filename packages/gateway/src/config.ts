@@ -43,6 +43,8 @@ export interface GroupConfig {
   title?: string;
   /** Bots expected in the group; `tg-hub groups` compares them with the bots actually in it. */
   bots: string[];
+  /** Forum topic (`message_thread_id`) of each bot that has one in the group. */
+  threads?: Map<string, number>;
 }
 
 export interface AppConfig {
@@ -454,9 +456,21 @@ function parseGroups(check: Checker, value: unknown, bots: Map<string, BotConfig
       check.fail(path, "must be an object");
       continue;
     }
-    check.allowedKeys(path, item, ["chatId", "title", "bots"]);
+    check.allowedKeys(path, item, ["chatId", "title", "bots", "threads"]);
     const group: GroupConfig = { key, bots: check.strings(`${path}.bots`, item.bots, NAME_PATTERN) ?? [] };
     for (const bot of group.bots) if (!bots.has(bot)) check.fail(`${path}.bots`, `unknown bot "${bot}"`);
+    if (item.threads !== undefined) {
+      if (!isObject(item.threads)) check.fail(`${path}.threads`, "must be an object of bot name to forum topic id");
+      else {
+        const threads = new Map<string, number>();
+        for (const [bot, threadId] of Object.entries(item.threads)) {
+          if (!group.bots.includes(bot)) check.fail(`${path}.threads.${bot}`, `bot "${bot}" is not in ${path}.bots`);
+          else if (!Number.isSafeInteger(threadId) || (threadId as number) <= 0) check.fail(`${path}.threads.${bot}`, "must be a positive integer (the topic's message_thread_id)");
+          else threads.set(bot, threadId as number);
+        }
+        group.threads = threads;
+      }
+    }
     if (item.chatId !== undefined) {
       const chatId = item.chatId;
       // Private chats have the user's positive id; groups, supergroups and channels have negative ids.

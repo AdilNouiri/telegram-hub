@@ -47,7 +47,7 @@
   },
   "groups": {
     "review": { "chatId": -1001234567890, "title": "Review", "bots": ["ops"] },
-    "venture": { "title": "Venture", "bots": ["ops", "alerts"] }
+    "venture": { "title": "Venture", "bots": ["ops", "alerts"], "threads": { "ops": 3, "alerts": 5 } }
   },
   "alerts": { "bot": "alerts", "chatId": 111111111 },
   "options": {

@@ -1,7 +1,7 @@
 import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import type { HubContext } from "./context.ts";
 import { buildEvent } from "./events.ts";
-import { groupChatId, linkGroup, trackMembership } from "./groups.ts";
+import { botThread, groupChatId, linkGroup, trackMembership } from "./groups.ts";
 import { answerCallback, handlePromptPress, handlePromptReply, UI_TEXT, type Effect } from "./prompts.ts";
 import { route, type RouteLookups } from "./router.ts";
 
@@ -18,6 +18,9 @@ function lookups(ctx: HubContext, botName: string): RouteLookups {
     },
     groupChat(group) {
       return groupChatId(ctx, group);
+    },
+    botThread(chatId) {
+      return botThread(ctx, botName, chatId);
     },
   };
 }

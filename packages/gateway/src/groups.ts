@@ -88,6 +88,16 @@ export function groupChatId(ctx: HubContext, key: string): number | undefined {
   return group.chatId ?? ctx.store.linkedGroupChat(key);
 }
 
+/** The forum topic a declared group gives `botName`, when `chatId` is that group's chat. */
+export function botThread(ctx: HubContext, botName: string, chatId: unknown): number | undefined {
+  if (typeof chatId !== "number") return undefined;
+  for (const group of ctx.config.groups.values()) {
+    const thread = group.threads?.get(botName);
+    if (thread !== undefined && groupChatId(ctx, group.key) === chatId) return thread;
+  }
+  return undefined;
+}
+
 /** The chat of a declared group; 404 for an unknown group, 409 while its chat is not known. */
 export function requireGroupChat(ctx: HubContext, key: unknown): number {
   if (typeof key !== "string" || !ctx.config.groups.has(key)) throw new HttpError(404, `unknown group ${String(key)}`);
@@ -150,7 +160,8 @@ export function groupsStatus(ctx: HubContext) {
       ...(group.chatId !== undefined && linked !== undefined && linked !== group.chatId ? { linkedChatId: linked } : {}),
       bots: names.map((bot) => {
         const row = inChat.find((candidate) => candidate.bot === bot);
-        return { bot, expected: group.bots.includes(bot), ...(row ? membership(row) : { status: "unknown" }) };
+        const thread = group.threads?.get(bot);
+        return { bot, expected: group.bots.includes(bot), ...(thread === undefined ? {} : { thread }), ...(row ? membership(row) : { status: "unknown" }) };
       }),
     };
   });
