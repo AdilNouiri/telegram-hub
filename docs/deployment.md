@@ -179,7 +179,12 @@ sqlite3 /var/lib/telegram-hub/hub.sqlite ".backup '/var/backups/telegram-hub.sql
 ```
 
 On Railway, use volume backups. Losing the database is not serious: you lose the
-dead letters, the open prompts and the deduplication history, not the configuration.
+dead letters, the open prompts and the deduplication history, not the configuration. It also
+holds the chats that `tg-hub groups add-link` linked and the forum topics the hub created
+([configuration.md](configuration.md#topics-the-hub-creates)). They survive restarts and
+redeploys with the volume. `tg-hub groups` shows them (`chatIdSource: "link"`,
+`threadSource: "stored"`) and prints the `threads` settings to paste: copy them into the
+configuration so that losing the database does not lose them.
 
 ## Rotations
 

@@ -51,6 +51,7 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
   const apiUrl = deps.telegramApiUrl ?? "https://api.telegram.org";
   const store = new Store(deps.dbPath);
   const now = deps.now ?? Date.now;
+  store.interruptGroupTopics(now());
   const bots = new Map<string, BotRuntime>();
   for (const bot of config.bots.values()) {
     log.addSecret(bot.token);
@@ -219,8 +220,9 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
   async function start(): Promise<void> {
     for (const [name, bot] of bots) {
       try {
-        const me = await bot.client.call<{ username?: string }>("getMe");
+        const me = await bot.client.call<{ first_name: string; username?: string }>("getMe");
         if (me.username) bot.username = me.username;
+        bot.firstName = me.first_name;
         if (bot.config.transport === "webhook") await setWebhook(name);
         if (botCommands(bot.config).length > 0) await syncCommands(name);
         log.info("bot ready", { bot: name, username: bot.username, transport: bot.config.transport });

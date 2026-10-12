@@ -65,6 +65,54 @@ describe("tg-hub", () => {
     await assert.rejects(run(["groups", "rename", "notify", "client"], withFetch), UsageError);
   });
 
+  it("groups add-topic asks the hub for the bot's topic, with an optional name", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return Response.json({ ok: true, result: { group: "client", chatId: -1001234567890, thread: 12 } });
+    }) as typeof fetch;
+    const session = io({ HUB_URL: "http://hub.test", HUB_ADMIN_KEY: "admin-key" });
+    const withFetch = { ...session.io, fetch: fakeFetch };
+
+    assert.equal(await run(["groups", "add-topic", "client_notify", "client", "--name", "Client notify"], withFetch), 0);
+    assert.equal(requests[0]!.url, "http://hub.test/admin/bots/client_notify/groups/client/topic");
+    assert.equal(requests[0]!.init.method, "POST");
+    assert.deepEqual(JSON.parse(requests[0]!.init.body as string), { name: "Client notify" });
+    assert.ok(session.lines.join("\n").includes(`"client_notify": 12`), session.lines.join("\n"));
+
+    assert.equal(await run(["groups", "add-topic", "client_notify", "client"], withFetch), 0);
+    assert.deepEqual(JSON.parse(requests[1]!.init.body as string), {});
+    await assert.rejects(run(["groups", "add-topic", "client_notify"], withFetch), UsageError);
+  });
+
+  it("groups prints the topics kept only in the hub's database as configuration to paste", async () => {
+    const result = {
+      groups: [
+        {
+          key: "venture",
+          chatId: -1001234567890,
+          chatIdSource: "config",
+          bots: [
+            { bot: "studio", expected: true, thread: 3, threadSource: "config", status: "administrator" },
+            { bot: "alerts", expected: true, thread: null, threadSource: null, status: "member" },
+            { bot: "agents", expected: false, thread: 5, threadSource: "stored", status: "administrator" },
+          ],
+        },
+        { key: "agency", chatId: -1009876543210, chatIdSource: "link", bots: [{ bot: "agency_ops", expected: true, thread: 8, threadSource: "stored", status: "administrator" }] },
+        { key: "client", chatId: -1001111111111, chatIdSource: "config", bots: [{ bot: "client_notify", expected: true, thread: 4, threadSource: "config", status: "member" }] },
+      ],
+      chats: {},
+    };
+    const session = io({ HUB_URL: "http://hub.test", HUB_ADMIN_KEY: "admin-key" });
+    const fakeFetch = (async () => Response.json({ ok: true, result })) as unknown as typeof fetch;
+    assert.equal(await run(["groups"], { ...session.io, fetch: fakeFetch }), 0);
+    assert.deepEqual(JSON.parse(session.lines[0]!), result);
+    const lines = session.lines.slice(1).join("\n").split("\n");
+    assert.ok(lines.includes(`  "bots": ["studio","alerts","agents"], "threads": {"studio":3,"agents":5}`), lines.join("\n"));
+    assert.ok(lines.includes(`  "threads": {"agency_ops":8}`), lines.join("\n"));
+    assert.ok(!lines.some((line) => line.includes("client")), "a group whose topics are all in the configuration needs nothing");
+  });
+
   it("admin commands need HUB_URL and HUB_ADMIN_KEY", async () => {
     await assert.rejects(run(["metrics"], io().io), UsageError);
     await assert.rejects(run(["frobnicate"], io().io), /unknown command/);

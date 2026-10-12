@@ -25,6 +25,37 @@ function lookups(ctx: HubContext, botName: string): RouteLookups {
   };
 }
 
+/** Routes an update and queues its events. Runs in the ingest transaction; returns the Telegram calls to make afterwards. */
+function routeUpdate(ctx: HubContext, botName: string, update: TgUpdate, now: number): Effect[] {
+  const bot = ctx.bots.get(botName)!;
+  const callback = update.callback_query;
+  const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
+  switch (decision.action) {
+    case "drop": {
+      const fields = { bot: botName, update: update.update_id, chat: decision.classified?.chat?.id, user: decision.classified?.from?.id, reason: decision.reason };
+      if (decision.reason === "unauthorized") ctx.metrics.updatesUnauthorized++;
+      else ctx.metrics.updatesUnrouted++;
+      ctx.log.debug("update dropped", fields);
+      // Answer the callback anyway, otherwise the user's button keeps spinning.
+      return callback ? [answerCallback(ctx, botName, callback.id, decision.reason === "unauthorized" ? UI_TEXT.notAllowed : undefined)] : [];
+    }
+    case "prompt-press":
+      return handlePromptPress(ctx, botName, update, decision.classified, decision);
+    case "prompt-reply":
+      handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
+      return [];
+    case "deliver": {
+      for (const app of decision.apps) {
+        const replyToMessageId = decision.replyTo?.app === app ? decision.replyTo.messageId : undefined;
+        const event = buildEvent(botName, update, decision.classified, now, replyToMessageId);
+        ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
+        ctx.metrics.eventsQueued++;
+      }
+      return [];
+    }
+  }
+}
+
 /**
  * Takes one update from Telegram (webhook or polling): drops duplicates, routes it and queues
  * the resulting events, all in one transaction. Returns the Telegram calls to make afterwards.
@@ -47,33 +78,10 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
         ctx.metrics.updatesDuplicate++;
         return [];
       }
-      trackMembership(ctx, botName, update);
-      if (linkGroup(ctx, botName, update, bot.username, now)) return [];
-      const decision = route(bot.config, update, lookups(ctx, botName), bot.username);
-      switch (decision.action) {
-        case "drop": {
-          const fields = { bot: botName, update: update.update_id, chat: decision.classified?.chat?.id, user: decision.classified?.from?.id, reason: decision.reason };
-          if (decision.reason === "unauthorized") ctx.metrics.updatesUnauthorized++;
-          else ctx.metrics.updatesUnrouted++;
-          ctx.log.debug("update dropped", fields);
-          // Answer the callback anyway, otherwise the user's button keeps spinning.
-          return callback ? [answerCallback(ctx, botName, callback.id, decision.reason === "unauthorized" ? UI_TEXT.notAllowed : undefined)] : [];
-        }
-        case "prompt-press":
-          return handlePromptPress(ctx, botName, update, decision.classified, decision);
-        case "prompt-reply":
-          handlePromptReply(ctx, botName, update, decision.classified, decision.promptId);
-          return [];
-        case "deliver": {
-          for (const app of decision.apps) {
-            const replyToMessageId = decision.replyTo?.app === app ? decision.replyTo.messageId : undefined;
-            const event = buildEvent(botName, update, decision.classified, now, replyToMessageId);
-            ctx.store.enqueue({ kind: "deliver", app, bot: botName, orderKey: `${app}:${botName}:${event.chat?.id ?? "-"}`, payload: event, now });
-            ctx.metrics.eventsQueued++;
-          }
-          return [];
-        }
-      }
+      const topics = trackMembership(ctx, botName, update, now);
+      const linked = linkGroup(ctx, botName, update, bot.username, now);
+      if (linked) return linked;
+      return [...topics, ...routeUpdate(ctx, botName, update, now)];
     });
   } catch (error) {
     // The rollback also removed the seen markers. Put them back so Telegram's redelivery is dropped

@@ -149,6 +149,13 @@ own membership changes by itself (`tg-hub groups`), so it sees the new groups ev
 the configuration names them. Sending to a group by its key, and routing by it, need the
 `groups` entry.
 
+The hub creates each bot's topic in a group with topics only once the group is declared
+([Topics the hub creates](configuration.md#topics-the-hub-creates)). A bot that `create --bot`
+added before that gets no topic by itself: once the `groups` entry is in place, run
+`tg-hub groups add-topic <bot> <group>` for it. To skip that step, create the group without
+`--bot` and add each bot with `tg-hub groups add-link ... --admin manage_topics`
+([Create a new category](configuration.md#create-a-new-category)).
+
 ## Not verified against Telegram
 
 The command logic is tested against a fake MTProto client (`tools/group-admin/test`). The calls

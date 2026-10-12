@@ -10,6 +10,8 @@ export interface BotRuntime {
   client: TelegramClient;
   /** Username from getMe, used to recognise "/command@thisbot" in groups. */
   username?: string;
+  /** Name from getMe (`first_name`), given to the forum topics the hub creates for the bot. */
+  firstName?: string;
   lastUpdateAt?: number;
   lastError?: { at: number; message: string };
   /** Start of the current run of failed getUpdates or getWebhookInfo calls; unset once one succeeds. */

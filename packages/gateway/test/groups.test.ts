@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createTelegramHub, type HubApiError, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
-import { ADMIN_KEY, APP_KEY, baseConfig, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
+import { Store } from "../src/store.ts";
+import { ADMIN_KEY, APP_KEY, baseConfig, ENV, GROUP, messageUpdate, OWNER, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 
 /** Supergroups that are in no access list of the bot. */
 const VENTURE_CHAT = -1003;
@@ -20,6 +25,17 @@ function botMemberUpdate(chat: { id: number; type: string; title?: string }, sta
       new_chat_member: { status, user: { id: 1, is_bot: true, first_name: "Hub test" }, ...options.rights },
     },
   };
+}
+
+function tokenOf(url: string): string {
+  const match = /^https:\/\/t\.me\/hub_test_bot\?startgroup=(hg_[A-Za-z0-9_-]{22})(&admin=[a-z_+]+)?$/.exec(url);
+  assert.ok(match, url);
+  return match[1]!;
+}
+
+/** A supergroup with topics turned on, as Telegram describes it in an update. */
+function forum(id: number) {
+  return { id, type: "supergroup", title: "Category", is_forum: true };
 }
 
 describe("named groups", () => {
@@ -95,18 +111,12 @@ describe("named groups", () => {
     assert.deepEqual(client.bots.map((bot: Record<string, unknown>) => [bot.bot, bot.expected, bot.status]), [["ops", true, "member"]]);
     const venture = result.groups.find((group: { key: string }) => group.key === "venture");
     assert.equal(venture.chatId, null);
-    assert.deepEqual(venture.bots, [{ bot: "ops", expected: true, status: "unknown" }]);
+    assert.deepEqual(venture.bots, [{ bot: "ops", expected: true, thread: null, threadSource: null, status: "unknown" }]);
     assert.equal(((result.chats.ops as Record<string, unknown>[]).find((chat) => chat.chatId === GROUP))?.group, "client");
   });
 
   async function addLink(bot: string, group: string, body: unknown = {}) {
     return running().api("POST", `/admin/bots/${bot}/groups/${group}/link`, body, ADMIN_KEY);
-  }
-
-  function tokenOf(url: string): string {
-    const match = /^https:\/\/t\.me\/hub_test_bot\?startgroup=(hg_[A-Za-z0-9_-]{22})(&admin=[a-z_+]+)?$/.exec(url);
-    assert.ok(match, url);
-    return match[1]!;
   }
 
   it("add-link gives a single-use startgroup link whose /start links the group to its chat", async () => {
@@ -256,5 +266,333 @@ describe("a group that gives a bot a forum topic", () => {
   it("shows each bot's topic in the group status", async () => {
     const response = await running().api("GET", "/admin/groups", undefined, ADMIN_KEY);
     assert.equal(response.body.result.groups[0].bots[0].thread, TOPIC);
+    assert.equal(response.body.result.groups[0].bots[0].threadSource, "config");
+  });
+});
+
+describe("topics the hub creates for the bots of a group", () => {
+  const LINKED_FORUM = -1011;
+  const PROMOTED_FORUM = -1012;
+  const CONFIGURED_FORUM = -1013;
+  const PLAIN_CHAT = -1014;
+  const REFUSED_FORUM = -1015;
+  const CONFIGURED_TOPIC = 9;
+  let telegram: FakeTelegram;
+  let app: FakeApp;
+  let hub: TestHub | undefined;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startFakeApp();
+    const config = baseConfig(app.url, {
+      groups: {
+        category: { chatId: GROUP, title: "Category", bots: ["ops"] },
+        linked: { title: "Linked" },
+        promoted: {},
+        configured: { chatId: CONFIGURED_FORUM, bots: ["ops"], threads: { ops: CONFIGURED_TOPIC } },
+        plain: { chatId: PLAIN_CHAT, bots: ["ops"] },
+        refused: { chatId: REFUSED_FORUM, bots: ["ops"] },
+      },
+    });
+    config.bots.ops.access.chats.push(CONFIGURED_FORUM);
+    hub = await startHub(telegram, config);
+  });
+  after(async () => {
+    await hub?.close();
+    await app.close();
+    await telegram.close();
+  });
+  beforeEach(() => {
+    app.received.length = 0;
+    telegram.calls.length = 0;
+  });
+
+  function running(): TestHub {
+    assert.ok(hub, "the hub started");
+    return hub;
+  }
+
+  async function deliver(update: TgUpdate) {
+    assert.equal((await running().webhook(update)).status, 200);
+    await running().drain();
+  }
+
+  async function opsInGroup(group: string) {
+    const response = await running().api("GET", "/admin/groups", undefined, ADMIN_KEY);
+    assert.equal(response.status, 200);
+    return response.body.result.groups.find((entry: { key: string }) => entry.key === group).bots.find((bot: { bot: string }) => bot.bot === "ops");
+  }
+
+  function topicCalls() {
+    return telegram.callsTo("createForumTopic").map((call) => call.params);
+  }
+
+  const manageTopics = { rights: { can_manage_topics: true } };
+
+  it("creates the topic of a bot of the group once, when it becomes an administrator with manage_topics, and uses it both ways", async () => {
+    const release = telegram.hold("createForumTopic");
+    assert.equal((await running().webhook(botMemberUpdate(forum(GROUP), "administrator", { ...manageTopics, date: 1_800_000_100 }))).status, 200);
+    assert.equal((await running().webhook(botMemberUpdate(forum(GROUP), "administrator", { ...manageTopics, date: 1_800_000_101 }))).status, 200);
+    release();
+    await running().drain();
+    assert.deepEqual(topicCalls(), [{ chat_id: GROUP, name: "Hub test" }], "the second update arrived while the first creation was running");
+    assert.equal(telegram.callsTo("sendMessage").length, 0, "the hub sends no message of its own");
+    const status = await opsInGroup("category");
+    assert.equal(status.threadSource, "stored");
+    const thread = status.thread as number;
+    assert.ok(Number.isSafeInteger(thread) && thread > 0, String(thread));
+
+    const sdk = createTelegramHub({ url: running().url, appKey: APP_KEY, bot: "ops" });
+    await sdk.send({ group: "category", text: "into the topic" });
+    assert.equal(telegram.callsTo("sendMessage")[0]?.params.message_thread_id, thread);
+
+    app.received.length = 0;
+    await deliver(messageUpdate("in the topic", { chatId: GROUP, threadId: thread }));
+    await deliver(messageUpdate("another topic", { chatId: GROUP, threadId: thread + 1 }));
+    assert.deepEqual(app.events().filter((event) => event.type === "message").map((event) => (event.message as { text?: string }).text), ["in the topic"]);
+
+    await deliver(botMemberUpdate(forum(GROUP), "administrator", { ...manageTopics, date: 1_800_000_200 }));
+    assert.equal(topicCalls().length, 1, "a bot that has its topic gets no other");
+  });
+
+  it("the add-link /start creates the topic of the bot it links, in the chat it links", async () => {
+    const token = tokenOf((await running().api("POST", "/admin/bots/ops/groups/linked/link", { admin: ["manage_topics"] }, ADMIN_KEY)).body.result.url);
+    await deliver(botMemberUpdate(forum(LINKED_FORUM), "administrator", manageTopics));
+    assert.deepEqual(topicCalls(), [], "the chat is not the group's until the /start links it");
+
+    await deliver(messageUpdate(`/start@hub_test_bot ${token}`, { chatId: LINKED_FORUM, extra: { chat: forum(LINKED_FORUM) } }));
+    assert.deepEqual(topicCalls(), [{ chat_id: LINKED_FORUM, name: "Hub test" }]);
+    const status = await opsInGroup("linked");
+    assert.equal(status.expected, false, "the link, not the configuration, makes it a bot of the group");
+    assert.equal(status.threadSource, "stored");
+    assert.equal(typeof status.thread, "number");
+  });
+
+  it("a linked bot without manage_topics has no topic, says why, and gets it once promoted", async () => {
+    const token = tokenOf((await running().api("POST", "/admin/bots/ops/groups/promoted/link", {}, ADMIN_KEY)).body.result.url);
+    await deliver(messageUpdate(`/start@hub_test_bot ${token}`, { chatId: PROMOTED_FORUM, extra: { chat: forum(PROMOTED_FORUM) } }));
+    assert.deepEqual(topicCalls(), []);
+    assert.ok(running().logs.some((line) => line.includes('"level":"warn"') && line.includes("forum topic") && line.includes("manage_topics")));
+    let status = await opsInGroup("promoted");
+    assert.equal(status.thread, null);
+    assert.equal(status.threadSource, null);
+    assert.match(status.threadError, /manage_topics/);
+
+    await deliver(botMemberUpdate(forum(PROMOTED_FORUM), "administrator", manageTopics));
+    assert.deepEqual(topicCalls(), [{ chat_id: PROMOTED_FORUM, name: "Hub test" }]);
+    status = await opsInGroup("promoted");
+    assert.equal(status.threadSource, "stored");
+    assert.equal(status.threadError, undefined);
+  });
+
+  it("a configured topic wins over a stored one, and a chat without topics gets none", async () => {
+    await deliver(botMemberUpdate(forum(CONFIGURED_FORUM), "administrator", manageTopics));
+    await deliver(botMemberUpdate({ id: PLAIN_CHAT, type: "supergroup", title: "Plain" }, "administrator", manageTopics));
+    assert.deepEqual(topicCalls(), []);
+
+    const store = running().hub.ctx.store;
+    assert.ok(store.claimGroupTopic("configured", "ops", CONFIGURED_FORUM, Date.now(), false));
+    store.finishGroupTopic("configured", "ops", CONFIGURED_FORUM, { thread: 77 }, Date.now());
+    const sdk = createTelegramHub({ url: running().url, appKey: APP_KEY, bot: "ops" });
+    await sdk.send({ group: "configured", text: "configured topic" });
+    assert.equal(telegram.callsTo("sendMessage")[0]?.params.message_thread_id, CONFIGURED_TOPIC);
+    const configured = await opsInGroup("configured");
+    assert.equal(configured.thread, CONFIGURED_TOPIC);
+    assert.equal(configured.threadSource, "config");
+    const plain = await opsInGroup("plain");
+    assert.equal(plain.thread, null);
+    assert.equal(plain.threadError, undefined);
+  });
+
+  it("a refused createForumTopic leaves the bot without a topic, says why, and the next change tries again", async () => {
+    telegram.failNext("createForumTopic", { error_code: 400, description: "Bad Request: not enough rights to create a topic" });
+    await deliver(botMemberUpdate(forum(REFUSED_FORUM), "administrator", manageTopics));
+    assert.equal(topicCalls().length, 1);
+    assert.ok(running().logs.some((line) => line.includes('"level":"warn"') && line.includes("not enough rights to create a topic")));
+    let status = await opsInGroup("refused");
+    assert.equal(status.thread, null);
+    assert.match(status.threadError, /not enough rights to create a topic/);
+
+    await deliver(botMemberUpdate(forum(REFUSED_FORUM), "administrator", { ...manageTopics, date: 1_800_000_300 }));
+    assert.equal(topicCalls().length, 2);
+    status = await opsInGroup("refused");
+    assert.equal(status.threadSource, "stored");
+  });
+});
+
+describe("topics the hub created, after a restart", () => {
+  const INTERRUPTED_FORUM = -1021;
+  let telegram: FakeTelegram;
+  let app: FakeApp;
+  let dir: string;
+  let config: ReturnType<typeof baseConfig>;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startFakeApp();
+    dir = mkdtempSync(join(tmpdir(), "tg-hub-topics-"));
+    config = baseConfig(app.url, { groups: { category: { chatId: GROUP, bots: ["ops"] }, interrupted: { chatId: INTERRUPTED_FORUM, bots: ["ops"] } } });
+  });
+  after(async () => {
+    await app.close();
+    await telegram.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps a created topic, and does not retry by itself a creation the hub stopped in the middle of", async () => {
+    const dbPath = join(dir, "hub.sqlite");
+    const manageTopics = { rights: { can_manage_topics: true } };
+    const first = await startHub(telegram, config, ENV, undefined, dbPath);
+    let created: unknown;
+    try {
+      assert.equal((await first.webhook(botMemberUpdate(forum(GROUP), "administrator", manageTopics))).status, 200);
+      await first.drain();
+      created = (await first.api("GET", "/admin/groups", undefined, ADMIN_KEY)).body.result.groups[0].bots[0].thread;
+    } finally {
+      await first.close();
+    }
+    assert.equal(telegram.callsTo("createForumTopic").length, 1);
+    assert.equal(typeof created, "number");
+
+    const crashed = new Store(dbPath);
+    assert.ok(crashed.claimGroupTopic("interrupted", "ops", INTERRUPTED_FORUM, Date.now(), false));
+    crashed.close();
+
+    telegram.calls.length = 0;
+    const second = await startHub(telegram, config, ENV, undefined, dbPath);
+    try {
+      assert.equal((await second.webhook(botMemberUpdate(forum(GROUP), "administrator", { ...manageTopics, date: 1_800_000_500 }))).status, 200);
+      assert.equal((await second.webhook(botMemberUpdate(forum(INTERRUPTED_FORUM), "administrator", manageTopics))).status, 200);
+      await second.drain();
+      assert.deepEqual(telegram.callsTo("createForumTopic"), [], "neither the created topic nor the interrupted one is created again");
+
+      const sdk = createTelegramHub({ url: second.url, appKey: APP_KEY, bot: "ops" });
+      await sdk.send({ group: "category", text: "after the restart" });
+      assert.equal(telegram.callsTo("sendMessage")[0]?.params.message_thread_id, created);
+      const groups = (await second.api("GET", "/admin/groups", undefined, ADMIN_KEY)).body.result.groups;
+      const opsIn = (key: string) => groups.find((group: { key: string }) => group.key === key).bots[0];
+      assert.equal(opsIn("category").thread, created);
+      assert.equal(opsIn("category").threadSource, "stored");
+      assert.equal(opsIn("interrupted").thread, null);
+      assert.match(opsIn("interrupted").threadError, /stopped/);
+
+      const retried = await second.api("POST", "/admin/bots/ops/groups/interrupted/topic", {}, ADMIN_KEY);
+      assert.equal(retried.status, 200, "add-topic takes over the interrupted creation once a person has checked the group");
+      assert.deepEqual(telegram.callsTo("createForumTopic").map((call) => call.params), [{ chat_id: INTERRUPTED_FORUM, name: "Hub test" }]);
+    } finally {
+      await second.close();
+    }
+  });
+});
+
+describe("tg-hub groups add-topic, for a bot already in the group", () => {
+  const EXISTING_FORUM = -1031;
+  const DEFAULT_FORUM = -1032;
+  const BUSY_FORUM = -1033;
+  const REFUSED_FORUM = -1034;
+  const CONFIGURED_FORUM = -1035;
+  let telegram: FakeTelegram;
+  let app: FakeApp;
+  let hub: TestHub | undefined;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startFakeApp();
+    hub = await startHub(
+      telegram,
+      baseConfig(app.url, {
+        groups: {
+          existing: { chatId: EXISTING_FORUM, bots: ["ops"] },
+          defaults: { chatId: DEFAULT_FORUM, bots: ["ops"] },
+          busy: { chatId: BUSY_FORUM, bots: ["ops"] },
+          refused: { chatId: REFUSED_FORUM, bots: ["ops"] },
+          configured: { chatId: CONFIGURED_FORUM, bots: ["ops"], threads: { ops: 9 } },
+          unlinked: {},
+        },
+      }),
+    );
+  });
+  after(async () => {
+    await hub?.close();
+    await app.close();
+    await telegram.close();
+  });
+  beforeEach(() => {
+    telegram.calls.length = 0;
+  });
+
+  function running(): TestHub {
+    assert.ok(hub, "the hub started");
+    return hub;
+  }
+
+  function addTopic(group: string, body: unknown = {}, bot = "ops") {
+    return running().api("POST", `/admin/bots/${bot}/groups/${group}/topic`, body, ADMIN_KEY);
+  }
+
+  function topicCalls() {
+    return telegram.callsTo("createForumTopic").map((call) => call.params);
+  }
+
+  async function opsInGroup(group: string) {
+    const response = await running().api("GET", "/admin/groups", undefined, ADMIN_KEY);
+    return response.body.result.groups.find((entry: { key: string }) => entry.key === group).bots[0];
+  }
+
+  it("creates the topic with the given name, then refuses a second one", async () => {
+    const created = await addTopic("existing", { name: "Ops desk" });
+    assert.equal(created.status, 200);
+    assert.deepEqual(topicCalls(), [{ chat_id: EXISTING_FORUM, name: "Ops desk" }]);
+    const thread = created.body.result.thread;
+    assert.deepEqual(created.body.result, { group: "existing", chatId: EXISTING_FORUM, thread });
+    const status = await opsInGroup("existing");
+    assert.equal(status.thread, thread);
+    assert.equal(status.threadSource, "stored");
+
+    const again = await addTopic("existing");
+    assert.equal(again.status, 409);
+    assert.match(again.body.description, /already has topic/);
+    assert.equal(topicCalls().length, 1);
+  });
+
+  it("names the topic after the bot by default, and refuses while another creation is running", async () => {
+    const release = telegram.hold("createForumTopic");
+    const first = addTopic("busy", { name: "Busy" });
+    try {
+      for (let wait = 0; wait < 400 && topicCalls().length === 0; wait++) await sleep(5);
+      assert.equal(topicCalls().length, 1, "the first add-topic is waiting for Telegram");
+      const second = await addTopic("busy");
+      assert.equal(second.status, 409);
+      assert.match(second.body.description, /being created/);
+    } finally {
+      release();
+    }
+    assert.equal((await first).status, 200);
+
+    assert.equal((await addTopic("defaults")).status, 200);
+    assert.deepEqual(topicCalls(), [{ chat_id: BUSY_FORUM, name: "Busy" }, { chat_id: DEFAULT_FORUM, name: "Hub test" }]);
+  });
+
+  it("refuses a configured topic, an unknown chat, group or bot, and an invalid name", async () => {
+    const configured = await addTopic("configured");
+    assert.equal(configured.status, 409);
+    assert.match(configured.body.description, /configuration/);
+    assert.equal((await addTopic("unlinked")).status, 409);
+    assert.equal((await addTopic("nope")).status, 404);
+    assert.equal((await addTopic("existing", {}, "nobot")).status, 404);
+    assert.equal((await addTopic("defaults", { name: "x".repeat(129) })).status, 400);
+    assert.equal((await addTopic("defaults", { name: 7 })).status, 400);
+    assert.deepEqual(topicCalls(), []);
+  });
+
+  it("passes on Telegram's refusal, shows it, and lets a later add-topic try again", async () => {
+    telegram.failNext("createForumTopic", { error_code: 400, description: "Bad Request: not enough rights to create a topic" });
+    const refused = await addTopic("refused");
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.description, /not enough rights to create a topic/);
+    assert.match((await opsInGroup("refused")).threadError, /not enough rights to create a topic/);
+
+    assert.equal((await addTopic("refused")).status, 200);
+    assert.equal(topicCalls().length, 2);
   });
 });

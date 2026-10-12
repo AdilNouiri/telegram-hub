@@ -28,8 +28,9 @@ What the hub takes care of:
   with handling of `429 retry_after`;
 - **named groups**: groups known by a key (`client`, `venture`), to send to
   (`hub.send({ group: "client", text })`) and to route by, and a record of the groups and
-  channels each bot is in, with its status and rights (`tg-hub groups`); a group with topics can
-  give each bot its own topic, where its messages go and from where it reads;
+  channels each bot is in, with its status and rights (`tg-hub groups`); a group with topics
+  gives each bot its own topic, which the hub creates when the bot joins, where its messages go
+  and from where it reads;
 - **group administration from your machine** (`tg-group-admin`, a separate tool using your own
   Telegram account): create and delete groups, add, remove or move bots, and print the
   configuration lines for the hub.
@@ -132,7 +133,7 @@ example: [docs/api.md](docs/api.md).
 
 | Document | Contents |
 |---|---|
-| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups, environment variables |
+| [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups and their topics, adding a bot to a category and creating a category step by step, environment variables |
 | [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
 | [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, installing and publishing the SDK package, rotation of tokens and keys |
