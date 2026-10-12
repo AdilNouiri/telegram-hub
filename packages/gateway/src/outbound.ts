@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { BotStatus, BroadcastResult, ChatId } from "@telegram-hub/sdk";
+import type { BotStatus, BroadcastResult, ChatId } from "@adilnouiri/telegram-hub-sdk";
 import { HUB_OWNED_METHODS, type BotConfig, type HubConfig } from "./config.ts";
 import { callTelegram, isSendingMethod, type HubContext } from "./context.ts";
 import { requireGroupChat } from "./groups.ts";

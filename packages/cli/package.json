@@ -18,7 +18,7 @@
     }
   },
   "dependencies": {
-    "@telegram-hub/gateway": "0.1.0",
-    "@telegram-hub/sdk": "0.1.0"
+    "@adilnouiri/telegram-hub-sdk": "0.1.0",
+    "@telegram-hub/gateway": "0.1.0"
   }
 }

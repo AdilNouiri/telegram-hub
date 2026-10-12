@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
-import type { PromptOption } from "@telegram-hub/sdk";
+import type { PromptOption } from "@adilnouiri/telegram-hub-sdk";
 
 export type JobKind = "deliver" | "send";
 /** pending: waiting or retrying; done: succeeded; failed: permanent Telegram refusal; dead: out of retries. */

@@ -1,4 +1,4 @@
-import { HEADER_EVENT_ID, HEADER_EVENT_TYPE, HEADER_SIGNATURE, HEADER_TIMESTAMP, signPayload } from "@telegram-hub/sdk";
+import { HEADER_EVENT_ID, HEADER_EVENT_TYPE, HEADER_SIGNATURE, HEADER_TIMESTAMP, signPayload } from "@adilnouiri/telegram-hub-sdk";
 import { callTelegram, HUB_APP, RateLimitedError, raiseAlert, type HubContext } from "./context.ts";
 import type { JobRow } from "./store.ts";
 import { TelegramError } from "./telegram.ts";

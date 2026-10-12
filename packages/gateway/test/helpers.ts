@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TgUpdate } from "@telegram-hub/sdk";
+import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { parseConfig } from "../src/config.ts";
 import { createHub, type Hub } from "../src/hub.ts";
 import { createLogger } from "../src/log.ts";
