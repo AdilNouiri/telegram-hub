@@ -572,6 +572,117 @@ describe("bot status for apps", () => {
   });
 });
 
+describe("app alerts", () => {
+  const SPARE_BOT_TOKEN = "654321:TEST-placeholder-token-not-real-111111";
+
+  it("posts '[<app>] <text>' with the hub's alert bot, which no app may use, and collapses the same app and key for 10 minutes", async () => {
+    const telegram = await startFakeTelegram();
+    const config = baseConfig("http://127.0.0.1:9", { alerts: { bot: "spare", chatId: OWNER, threadId: 7 } });
+    (config.bots as Record<string, unknown>).spare = { tokenEnv: "SPARE_BOT_TOKEN" };
+    let clock = Date.now();
+    const hub = await startHub(telegram, config, { ...ENV, SPARE_BOT_TOKEN }, () => clock);
+    const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY });
+    const other = createTelegramHub({ url: hub.url, appKey: OTHER_APP_KEY });
+    try {
+      assert.deepEqual(await ops.alert({ text: "  Disk almost full on db-1\n", key: "disk:db-1" }), { sent: true });
+      await hub.drain();
+      const first = telegram.callsTo("sendMessage")[0]!;
+      assert.equal(first.token, SPARE_BOT_TOKEN);
+      assert.deepEqual(first.params, { chat_id: OWNER, message_thread_id: 7, text: "[ops] Disk almost full on db-1" });
+
+      assert.deepEqual(await ops.alert({ text: "Disk still full on db-1", key: "disk:db-1" }), { sent: false });
+      assert.deepEqual(await other.alert({ text: "Disk almost full on db-1", key: "disk:db-1" }), { sent: true }, "the key of another app does not collapse it");
+      assert.deepEqual(await ops.alert({ text: "Backup failed" }), { sent: true });
+      assert.deepEqual(await ops.alert({ text: " Backup failed " }), { sent: false }, "without a key, the same text is collapsed");
+      assert.deepEqual(await ops.alert({ text: "Backup failed twice" }), { sent: true });
+      clock += 10 * 60_000;
+      assert.deepEqual(await ops.alert({ text: "Disk still full on db-1", key: "disk:db-1" }), { sent: true });
+      await hub.drain();
+      assert.deepEqual(
+        telegram.callsTo("sendMessage").map((call) => call.params.text),
+        ["[ops] Disk almost full on db-1", "[other] Disk almost full on db-1", "[ops] Backup failed", "[ops] Backup failed twice", "[ops] Disk still full on db-1"],
+      );
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("keeps the hub's own alerts apart from the keys apps choose", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }));
+    const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY, bot: "ops" });
+    try {
+      assert.deepEqual(await ops.alert({ text: "Looks like a hub alert", key: "failed:send:ops" }), { sent: true });
+      await hub.drain();
+      telegram.failNext("sendMessage", { error_code: 400, description: "Bad Request: chat not found" });
+      await ops.broadcast({ chatIds: [MEMBER], params: { text: "Maintenance at 23:00" } });
+      await hub.drain();
+      const texts = telegram.callsTo("sendMessage").map((call) => String(call.params.text));
+      assert.equal(texts.length, 3, "the app's alert, the refused broadcast, then the hub's alert about it");
+      assert.equal(texts[0], "[ops] Looks like a hub alert");
+      assert.match(texts[2]!, /^\[telegram-hub\] send job \d+ for app "ops" failed: Bad Request: chat not found$/);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("answers 503 when the hub has no alert chat", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9"));
+    try {
+      const response = await hub.api("POST", "/v1/alerts", { text: "Disk almost full" });
+      assert.equal(response.status, 503);
+      assert.equal(response.body.ok, false);
+      assert.equal(response.body.error_code, 503);
+      assert.match(response.body.description, /`alerts` is not set/);
+      await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "Disk almost full" }), (error: HubApiError) => error.status === 503);
+      assert.equal(telegram.calls.length, 0);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("refuses an invalid text or key with a 400, and a missing or wrong app key with a 401", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }));
+    try {
+      const invalid: unknown[] = [
+        {},
+        { text: "" },
+        { text: " \n\t " },
+        { text: 42 },
+        { text: "x".repeat(3501) },
+        { text: "ok", key: "" },
+        { text: "ok", key: "two words" },
+        { text: "ok", key: "k".repeat(65) },
+        { text: "ok", key: "clé" },
+        { text: "ok", key: 7 },
+        { text: "ok", key: null },
+        ["ok"],
+      ];
+      for (const body of invalid) {
+        const response = await hub.api("POST", "/v1/alerts", body);
+        assert.equal(response.status, 400, JSON.stringify(body));
+        assert.equal(response.body.error_code, 400);
+      }
+      const longest = await hub.api("POST", "/v1/alerts", { text: ` ${"x".repeat(3500)} `, key: "a:B.9_-" });
+      assert.deepEqual(longest, { status: 200, body: { ok: true, result: { sent: true } } }, "3500 characters once trimmed, and every kind of key character");
+
+      assert.equal((await hub.api("POST", "/v1/alerts", { text: "ok" }, "thk_wrong")).status, 401);
+      const anonymous = await fetch(`${hub.url}/v1/alerts`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "ok" }) });
+      assert.equal(anonymous.status, 401);
+      await hub.drain();
+      assert.deepEqual(telegram.callsTo("sendMessage").map((call) => call.params.text), [`[ops] ${"x".repeat(3500)}`]);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+});
+
 describe("health", () => {
   const TEN_MINUTES = 10 * 60_000;
   const BAD_GATEWAY = { error_code: 502, description: "Bad Gateway" };

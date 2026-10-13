@@ -194,6 +194,26 @@ describe("client group targets", () => {
   });
 });
 
+describe("client alerts", () => {
+  it("posts { text, key? } to /v1/alerts without needing a bot, and returns the hub's result", async () => {
+    const requests: { url: string; init: RequestInit }[] = [];
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      requests.push({ url, init });
+      return Response.json({ ok: true, result: { sent: requests.length === 1 } });
+    }) as typeof fetch;
+    const hub = createTelegramHub({ url: "http://hub.test/", appKey: "thk_x", fetch: fakeFetch });
+    assert.deepEqual(await hub.alert({ text: "Disk almost full", key: "disk:db-1" }), { sent: true });
+    assert.deepEqual(await hub.alert({ text: "Disk almost full" }), { sent: false });
+    assert.deepEqual(
+      requests.map(({ url, init }) => [url, init.method, (init.headers as Record<string, string>).authorization, JSON.parse(init.body as string)]),
+      [
+        ["http://hub.test/v1/alerts", "POST", "Bearer thk_x", { text: "Disk almost full", key: "disk:db-1" }],
+        ["http://hub.test/v1/alerts", "POST", "Bearer thk_x", { text: "Disk almost full" }],
+      ],
+    );
+  });
+});
+
 describe("formatting helpers", () => {
   it("escapes HTML and MarkdownV2 special characters in one pass", () => {
     assert.equal(escapeHtml(`<b>"A&B"</b>`), "&lt;b&gt;&quot;A&amp;B&quot;&lt;/b&gt;");

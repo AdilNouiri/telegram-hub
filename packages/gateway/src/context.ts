@@ -129,21 +129,29 @@ export async function callTelegram<T>(
 const lastAlertAt = new WeakMap<HubContext, Map<string, number>>();
 
 /**
- * Reports a hub failure to the configured alert chat, at most once per `key` every 10 minutes.
- * Alerts go through the queue like any other message.
+ * Queues `text` for the configured alert chat as a job of the hub itself, at most once per `key`
+ * every 10 minutes. Returns whether the message was queued.
  */
-export function raiseAlert(ctx: HubContext, key: string, text: string): void {
-  ctx.log.warn("alert", { alert: key, detail: text });
+export function queueAlert(ctx: HubContext, key: string, text: string): boolean {
   const target = ctx.config.alerts;
-  if (!target) return;
+  if (!target) return false;
   let seen = lastAlertAt.get(ctx);
   if (!seen) lastAlertAt.set(ctx, (seen = new Map()));
   const now = ctx.now();
-  if ((seen.get(key) ?? -Infinity) > now - ALERT_THROTTLE_MS) return;
+  if ((seen.get(key) ?? -Infinity) > now - ALERT_THROTTLE_MS) return false;
+  // Apps choose the keys, so forget the expired ones rather than keep every key ever seen.
+  for (const [seenKey, at] of seen) if (at <= now - ALERT_THROTTLE_MS) seen.delete(seenKey);
   seen.set(key, now);
-  const params: Record<string, unknown> = { chat_id: target.chatId, text: `[telegram-hub] ${text}`.slice(0, 4096) };
+  const params: Record<string, unknown> = { chat_id: target.chatId, text: text.slice(0, 4096) };
   if (target.threadId !== undefined) params.message_thread_id = target.threadId;
   ctx.store.enqueue({ kind: "send", app: HUB_APP, bot: target.bot, orderKey: `${target.bot}:${target.chatId}`, payload: { method: "sendMessage", params }, now });
   ctx.metrics.alertsSent++;
   ctx.kickQueue();
+  return true;
+}
+
+/** Reports a hub failure to the configured alert chat, at most once per `key` every 10 minutes. */
+export function raiseAlert(ctx: HubContext, key: string, text: string): void {
+  ctx.log.warn("alert", { alert: key, detail: text });
+  queueAlert(ctx, key, `[telegram-hub] ${text}`);
 }

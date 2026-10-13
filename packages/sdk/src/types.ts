@@ -307,6 +307,19 @@ export interface BotStatus {
   lastDeliveryAt: string | null;
 }
 
+/** An alert the hub posts to its own alert chat (`alerts` in the hub configuration) as "[<app>] <text>". */
+export interface AlertRequest {
+  /** 1 to 3500 characters once leading and trailing whitespace is removed. */
+  text: string;
+  /** Alerts of the same app with the same key within 10 minutes are collapsed into the first; a hash of the text by default. [A-Za-z0-9:._-], 64 characters at most. */
+  key?: string;
+}
+
+export interface AlertResult {
+  /** False when an alert of this app with the same key was posted less than 10 minutes ago. */
+  sent: boolean;
+}
+
 /** Error body shape, aligned with the Telegram Bot API error responses. */
 export interface HubErrorBody {
   ok: false;

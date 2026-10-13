@@ -62,7 +62,7 @@ check only the structure, without the environment variables).
       "threads": { "ops": 7 }               //   optional: each bot's forum topic; the hub creates the missing ones (see "One topic per bot")
     }
   },
-  "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures
+  "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures and posts the apps' alerts (POST /v1/alerts, see api.md)
   "options": {                              // everything is optional; default values:
     "maxDeliveryAttempts": 10,              // attempts before a dead letter
     "retryBaseMs": 2000,                    // first retry delay, doubled at each attempt (±20%)
