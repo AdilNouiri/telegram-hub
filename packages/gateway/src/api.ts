@@ -6,7 +6,7 @@ import { RateLimitedError, type HubContext } from "./context.ts";
 import { addGroupTopic, createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
 import { bearerToken, HttpError, isMultipart, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
-import { allowedMethod, botStatus, broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
+import { allowedMethod, appAlert, botStatus, broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
 import { closePrompt, createPrompt, getPrompt, updatePrompt } from "./prompts.ts";
 import type { JobStatus } from "./store.ts";
 import { TelegramError, TelegramNetworkError } from "./telegram.ts";
@@ -108,6 +108,7 @@ async function handleV1(ctx: HubContext, req: IncomingMessage, res: ServerRespon
   if (resource === "broadcasts" && id && method === "GET" && !action) {
     return sendJson(res, 200, { ok: true, result: broadcastStatus(ctx, app.name, id) });
   }
+  if (resource === "alerts" && !id && method === "POST") return sendJson(res, 200, { ok: true, result: appAlert(ctx, app.name, await readJsonObject(req)) });
   throw new HttpError(404, "not found");
 }
 

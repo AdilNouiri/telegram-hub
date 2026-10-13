@@ -134,7 +134,7 @@ example: [docs/api.md](docs/api.md).
 | Document | Contents |
 |---|---|
 | [docs/configuration.md](docs/configuration.md) | config file, routes and order of precedence, access control, named groups and their topics, adding a bot to a category and creating a category step by step, environment variables |
-| [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, admin, NestJS |
+| [docs/api.md](docs/api.md) | SDK, `/v1` HTTP API, events, prompts, broadcast, files, alerts, admin, NestJS |
 | [docs/architecture.md](docs/architecture.md) | design choices and verified Telegram facts (with sources) |
 | [docs/deployment.md](docs/deployment.md) | VPS (Docker or systemd), Railway, installing and publishing the SDK package, rotation of tokens and keys |
 | [docs/group-admin.md](docs/group-admin.md) | `tg-group-admin`: create and delete groups, add, remove and move bots with your own account |
@@ -149,7 +149,9 @@ example: [docs/api.md](docs/api.md).
   constant time with a per-bot secret derived from `HUB_WEBHOOK_SECRET`. Without the right secret: 401.
 - **App keys**: the hub only stores their SHA-256 (`keySha256`); comparison in constant
   time. Each app only uses the bots listed in its config, and can only call the allowed
-  Bot API methods (never `setWebhook`, `getUpdates`, `getFile`, `logOut`…).
+  Bot API methods (never `setWebhook`, `getUpdates`, `getFile`, `logOut`…). The one exception is
+  `POST /v1/alerts`: any app can post to the hub's alert chat, which the hub does with its own
+  alert bot, prefixing the app's name and collapsing repeats of a key for 10 minutes.
 - **Outgoing events**: signed with HMAC-SHA256 over `timestamp.body`; the SDK rejects a wrong
   signature or a timestamp outside the window (5 minutes by default, against replay).
 - **Access control**: lists of chats and users per bot and per route, roles

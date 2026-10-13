@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { BotStatus, BroadcastResult, ChatId } from "@adilnouiri/telegram-hub-sdk";
-import { HUB_OWNED_METHODS, type BotConfig, type HubConfig } from "./config.ts";
-import { callTelegram, isSendingMethod, type HubContext } from "./context.ts";
+import type { AlertResult, BotStatus, BroadcastResult, ChatId } from "@adilnouiri/telegram-hub-sdk";
+import { HUB_OWNED_METHODS, sha256Hex, type BotConfig, type HubConfig } from "./config.ts";
+import { callTelegram, isSendingMethod, queueAlert, type HubContext } from "./context.ts";
 import { botThread, requireGroupChat } from "./groups.ts";
 import { HttpError } from "./http.ts";
 import { recordSentMessages } from "./queue.ts";
@@ -37,6 +37,8 @@ export const DEFAULT_METHODS = [
 export const MAX_TEXT_LENGTH = 4096;
 const MAX_CALLBACK_DATA_BYTES = 64;
 const MAX_BROADCAST_CHATS = 10_000;
+const MAX_ALERT_TEXT_LENGTH = 3500;
+const ALERT_KEY_PATTERN = /^[A-Za-z0-9:._-]{1,64}$/;
 
 /** Returns the canonical spelling of an allowed method (Bot API method names are case-insensitive), or undefined. */
 export function allowedMethod(config: HubConfig, name: string): string | undefined {
@@ -257,6 +259,23 @@ export async function botStatus(ctx: HubContext, app: string, botName: string): 
     lastUpdateAt: lastUpdateAt === undefined ? null : new Date(lastUpdateAt).toISOString(),
     lastDeliveryAt: lastDeliveryAt === undefined ? null : new Date(lastDeliveryAt).toISOString(),
   };
+}
+
+/**
+ * Posts an app's alert to the hub's alert chat as "[<app>] <text>". The throttle key carries the
+ * app's name, so an app can collapse neither another app's alerts nor the hub's own.
+ */
+export function appAlert(ctx: HubContext, app: string, body: Record<string, unknown>): AlertResult {
+  requireText(body.text, "text");
+  const text = (body.text as string).trim();
+  if (text.length > MAX_ALERT_TEXT_LENGTH) throw new HttpError(400, `text must be at most ${MAX_ALERT_TEXT_LENGTH} characters`);
+  const key = body.key === undefined ? sha256Hex(text) : body.key;
+  if (typeof key !== "string" || !ALERT_KEY_PATTERN.test(key)) throw new HttpError(400, `key must match ${ALERT_KEY_PATTERN}`);
+  if (!ctx.config.alerts) throw new HttpError(503, "the hub has no alert chat: `alerts` is not set in its configuration");
+  const throttleKey = `app:${app}:${key}`;
+  const sent = queueAlert(ctx, throttleKey, `[${app}] ${text}`);
+  ctx.log.warn("alert", { alert: throttleKey, app, sent });
+  return { sent };
 }
 
 /** Streams a file received by the bot to the app; the bot token never leaves the hub. */

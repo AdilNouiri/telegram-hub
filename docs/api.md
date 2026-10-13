@@ -37,6 +37,7 @@ message was sent.
 | `broadcast({ chatIds, params, method? })` / `getBroadcast(id)` | send to several chats through the queue, with a result per chat |
 | `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
 | `status(bot?)` | the bot's transport, its webhook state as Telegram reports it, its last update and the last delivery to this app ([Bot status](#bot-status)) |
+| `alert({ text, key? })` | posts `[<app>] <text>` to the hub's alert chat and returns `{ sent }`, which is `false` when the same `key` was posted less than 10 minutes ago ([Alerts](#alerts)) |
 | `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
 Every method that takes `chatId` takes `group` instead, the key of a
@@ -674,11 +675,13 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 | `GET /v1/broadcasts/<id>` | result per chat |
 | `GET /v1/bots/<bot>/files/<file_id>` | file content (`application/octet-stream`), 20 MB max |
 | `GET /v1/bots/<bot>/status` | the bot's state, for a diagnostics page ([Bot status](#bot-status)) |
+| `POST /v1/alerts` | `{ text, key? }`: an alert in the hub's alert chat, without any bot permission ([Alerts](#alerts)) |
 
 Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
 401 missing or wrong key, 403 bot, method or chat not allowed, 404 unknown, 409 prompt already
-closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable. Errors from
-Telegram are returned with their code and description.
+closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable, 503 no alert chat in the
+hub configuration (`POST /v1/alerts`). Errors from Telegram are returned with their code and
+description.
 
 ### Sending to a named group
 
@@ -774,6 +777,41 @@ await hub.sendVideo({
 
 The answer never contains a token or a secret. In webhook mode, when Telegram cannot be reached,
 the call fails like a Bot API call (502, or Telegram's own error code).
+
+### Alerts
+
+`POST /v1/alerts` (`hub.alert()`) posts a message to the hub's alert chat, the `alerts` destination
+of the [configuration](configuration.md#reference), so that the alerts of every app land in one chat
+or topic and no app needs to know its chat id. Any app with a valid key can call it: the hub sends
+the message with its alert bot, which the app does not need in its `bots`.
+
+```bash
+curl -X POST https://hub.example.com/v1/alerts \
+  -H "authorization: Bearer $HUB_APP_KEY" -H "content-type: application/json" \
+  -d '{ "text": "Nightly backup failed: disk full", "key": "backup:nightly" }'
+```
+
+```ts
+const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key: "backup:nightly" });
+```
+
+| field | required | meaning |
+|---|---|---|
+| `text` | yes | 1 to 3500 characters once leading and trailing whitespace is removed; sent as plain text, without `parse_mode` |
+| `key` | no | 1 to 64 characters among `A-Z`, `a-z`, `0-9`, `:`, `.`, `_` and `-`; alerts of the same app with the same key within 10 minutes are collapsed into the first one. Without a key, the hub uses a hash of the text, so only the same text is collapsed |
+
+- The hub posts `[<app>] <text>`, where `<app>` is the calling app's name in the configuration. The
+  message goes through the hub's queue as one of the hub's own jobs: an alert that Telegram refuses
+  is only logged, like the hub's own alerts.
+- The answer is `{ "ok": true, "result": { "sent": true } }` when the alert was queued, or
+  `"sent": false` when an alert with the same key was posted less than 10 minutes earlier.
+  `"sent": true` means the message is queued, not yet delivered by Telegram.
+- Keys belong to the app that sends them: an app cannot collapse the alerts of another app, nor
+  the hub's own alerts.
+- The hub counts the 10 minutes in memory: after a restart, the next alert with a given key is
+  posted even when one was posted just before.
+- Errors: 400 for a missing, empty or too long `text` or an invalid `key`, 401 for a missing or
+  wrong app key, and 503 when the hub configuration has no `alerts`.
 
 ### Administration
 

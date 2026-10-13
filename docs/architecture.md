@@ -186,8 +186,12 @@ alerts), queue depth by state, last update and last error per bot, RSS.
 `alerts` (optional): the hub itself sends to a chat the dead letters, the sends that
 Telegram refuses for good (a 4xx, for example a broadcast to a user who blocked the bot), the
 webhook errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
-at most once per type every 10 minutes. An alert that Telegram refuses is only logged
-(`send failed` with app `_hub`): alerting about it would fail the same way. `/healthz` answers 503 once the hub's own Bot API
+at most once per type every 10 minutes. Apps post their own alerts to the same chat with
+`POST /v1/alerts`, so that no app needs the chat's id or its bot. The hub prefixes each one with
+the app's name and queues it as its own job, at most once per app and key every 10 minutes. Each
+app has its own keys, so no app can silence another app's alerts or the hub's. An alert that
+Telegram refuses is only logged (`send failed` with app `_hub`): alerting about it would fail the
+same way. `/healthz` answers 503 once the hub's own Bot API
 calls for a bot (`getUpdates`, or that `getWebhookInfo` check) have failed for 10 minutes or
 more, so an external monitor also sees a revoked token or an unreachable Bot API, which no
 alert can report since the alert would go through the same Bot API.
