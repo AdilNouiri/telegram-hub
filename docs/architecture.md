@@ -73,9 +73,10 @@ The Telegram calls that follow (answering the click, editing the message, creati
 topic) happen after the commit, without delaying the webhook response. In polling mode, the offset
 is only advanced after the commit.
 An update that the hub cannot process (an internal error in routing or enqueueing) is
-still marked as seen, the error is logged and exposed as the bot's last error
-in `/admin/metrics`, and the webhook answers 200: Telegram does not resend it in a loop and the
-bot's queue keeps moving. Only a storage failure leaves the update unacknowledged.
+still marked as seen, the error is logged, exposed as the bot's last error
+in `/admin/metrics` and reported to the `alerts` chat, and the webhook answers 200: Telegram
+does not resend it in a loop and the bot's queue keeps moving. Only a storage failure leaves the
+update unacknowledged.
 
 ### File uploads
 

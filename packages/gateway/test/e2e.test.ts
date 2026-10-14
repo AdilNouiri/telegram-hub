@@ -124,6 +124,22 @@ describe("end to end", () => {
     assert.ok(hub.logs.some((line) => line.includes('"level":"error"') && line.includes(`"update":${update.update_id}`)));
   });
 
+  it("raises an alert for an update it cannot process", async () => {
+    const alerting = await startHub(telegram, baseConfig(app.url, { alerts: { bot: "ops", chatId: OWNER } }));
+    try {
+      const update = memberUpdate(OWNER, "kicked");
+      delete (update.my_chat_member as { new_chat_member?: unknown }).new_chat_member;
+      assert.equal((await alerting.webhook(update)).status, 200);
+      await alerting.drain();
+      const alerts = telegram.callsTo("sendMessage");
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0]!.params.chat_id, OWNER);
+      assert.match(String(alerts[0]!.params.text), new RegExp(`^\\[telegram-hub\\] bot ops: update ${update.update_id} was dropped after a processing error: .+`));
+    } finally {
+      await alerting.close();
+    }
+  });
+
   it("drops updates from chats outside the access list", async () => {
     await deliver(messageUpdate("intruder", { chatId: STRANGER }));
     assert.equal(app.events.length, 0);
