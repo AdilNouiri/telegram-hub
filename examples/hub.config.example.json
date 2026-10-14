@@ -51,7 +51,7 @@
   },
   "alerts": { "bot": "alerts", "chatId": 111111111 },
   "options": {
-    "maxDeliveryAttempts": 10,
+    "maxDeliveryAttempts": 40,
     "promptTtlSeconds": 86400
   }
 }

@@ -88,7 +88,9 @@ export interface HubConfig {
 }
 
 export const DEFAULT_OPTIONS: HubOptions = {
-  maxDeliveryAttempts: 10,
+  // With the 2 s base and the 15 min ceiling, 40 attempts span 7 h 47 min of retries (at least 6 h 13 min
+  // with the lowest jitter), so an app can stay down through a failed deploy before its events become dead letters.
+  maxDeliveryAttempts: 40,
   retryBaseMs: 2_000,
   retryMaxMs: 15 * 60_000,
   deliveryTimeoutMs: 10_000,
