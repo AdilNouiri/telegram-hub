@@ -45,7 +45,8 @@ docker run -d --name telegram-hub --restart unless-stopped \
 1 MB on top of `node:24-slim`) runs as the `node` user, writes to `/data` and exposes
 a `HEALTHCHECK` on `/healthz`, which fails when the database fails, when a bot's Bot API
 calls have failed for 10 minutes, or when a message to the alert chat was refused or
-dead-lettered in the last 24 hours ([api.md](api.md#administration)).
+dead-lettered in the last 24 hours and none has been delivered there since
+([api.md](api.md#administration)).
 
 Caddy reverse proxy (automatic Let's Encrypt certificate), `/etc/caddy/Caddyfile`:
 

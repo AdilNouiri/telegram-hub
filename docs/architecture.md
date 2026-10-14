@@ -195,10 +195,12 @@ Telegram refuses (`send failed` with app `_hub` in the log), or that is dead-let
 other alert, since that alert would go to the same chat and fail the same way.
 `/healthz` answers 503 once the hub's own Bot API
 calls for a bot (`getUpdates`, or that `getWebhookInfo` check) have failed for 10 minutes or
-more, and while a message to the alert chat was refused or dead-lettered in the last 24 hours. An
-external monitor therefore also sees a revoked token, an unreachable Bot API and an alert chat that
-no longer takes the hub's messages (a deleted topic, a bot removed from the group), which no alert
-can report since the alert would go through the same Bot API or to the same chat.
+more, and while a message to the alert chat was refused or dead-lettered in the last 24 hours with
+no message delivered there since. An external monitor therefore also sees a revoked token, an
+unreachable Bot API and an alert chat that no longer takes the hub's messages (a deleted topic, a
+bot removed from the group), which no alert can report since the alert would go through the same
+Bot API or to the same chat. The first message the alert chat takes again ends that 503, so a
+repaired chat does not keep the hub unhealthy for a day.
 
 ## Verified Telegram facts
 

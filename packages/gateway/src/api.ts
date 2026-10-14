@@ -182,8 +182,8 @@ export function createRequestHandler(ctx: HubContext, admin: AdminActions) {
         const reasons: string[] = [];
         if (failing > 0) reasons.push(`Bot API calls have failed for ${BOT_API_FAILURE_LIMIT_MS / 60_000} minutes or more for ${failing} bot(s)`);
         // The alert chat cannot report its own failures, so an external monitor has to see them here.
-        const lostAlerts = ctx.store.failedJobsSince(HUB_APP, now - ALERT_FAILURE_WINDOW_MS);
-        if (lostAlerts > 0) reasons.push(`${lostAlerts} message(s) to the alert chat failed or were dead-lettered in the last ${ALERT_FAILURE_WINDOW_MS / 3600_000} hours`);
+        const lostAlerts = ctx.store.failuresSinceLastSuccess(HUB_APP, now - ALERT_FAILURE_WINDOW_MS);
+        if (lostAlerts > 0) reasons.push(`${lostAlerts} message(s) to the alert chat failed or were dead-lettered in the last ${ALERT_FAILURE_WINDOW_MS / 3600_000} hours, and none was delivered after them`);
         if (reasons.length > 0) return sendJson(res, 503, { ok: false, description: reasons.join("; ") });
         return sendJson(res, 200, { ok: true });
       }

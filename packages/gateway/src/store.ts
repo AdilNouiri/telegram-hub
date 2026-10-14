@@ -298,9 +298,18 @@ export class Store {
     return this.all("SELECT kind, status, COUNT(*) AS count FROM jobs GROUP BY kind, status ORDER BY kind, status");
   }
 
-  /** How many jobs of `app` became `failed` or `dead` after `since`. */
-  failedJobsSince(app: string, since: number): number {
-    return this.get<{ count: number }>("SELECT COUNT(*) AS count FROM jobs WHERE status IN ('failed', 'dead') AND app = ? AND updated_at > ?", app, since)?.count ?? 0;
+  /** How many jobs of `app` became `failed` or `dead` after `since` and after the app's last job that succeeded. */
+  failuresSinceLastSuccess(app: string, since: number): number {
+    return (
+      this.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM jobs
+         WHERE status IN ('failed', 'dead') AND app = ? AND updated_at > ?
+           AND updated_at > COALESCE((SELECT MAX(updated_at) FROM jobs WHERE status = 'done' AND app = ?), 0)`,
+        app,
+        since,
+        app,
+      )?.count ?? 0
+    );
   }
 
   listJobs(filter: { status: JobStatus; app?: string; limit: number }): JobRow[] {
