@@ -64,7 +64,7 @@ check only the structure, without the environment variables).
   },
   "alerts": { "bot": "ops", "chatId": 111, "threadId": 7 }, // optional: where the hub reports its failures and posts the apps' alerts (POST /v1/alerts, see api.md)
   "options": {                              // everything is optional; default values:
-    "maxDeliveryAttempts": 10,              // attempts before a dead letter
+    "maxDeliveryAttempts": 40,              // attempts before a dead letter (about 7 h 47 min of retries)
     "retryBaseMs": 2000,                    // first retry delay, doubled at each attempt (±20%)
     "retryMaxMs": 900000,                   // delay ceiling (15 min)
     "deliveryTimeoutMs": 10000,             // maximum time for one delivery to an app

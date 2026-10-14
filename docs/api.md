@@ -67,8 +67,10 @@ The hub sends a JSON `POST` to `deliveryUrl` with:
 | `x-hub-event-type` | `message`, `command`, `callback`, `answer` or `member` |
 
 Any 2xx response within `deliveryTimeoutMs` counts as an acknowledgement; otherwise the hub retries
-(exponential backoff), then moves the event to the dead letters (see
-[Answer within `deliveryTimeoutMs`](#answer-within-deliverytimeoutms)). Before it acts on a delivery,
+(exponential backoff, for about 7 h 47 min with the default options), then moves the event to the
+dead letters (see [Answer within `deliveryTimeoutMs`](#answer-within-deliverytimeoutms)). An app that
+comes back after a long outage receives its waiting events at the next retry, which can be up to
+`retryMaxMs` (15 min, +20%) later. Before it acts on a delivery,
 a receiver checks the signature **on the raw body** and the timestamp
 ([Verifying a delivery](#verifying-a-delivery)); the SDK does both.
 
@@ -471,11 +473,11 @@ not at all, the hub counts the attempt as failed, even if the app went on and di
 
 - **the event comes again** (at-least-once delivery). The hub retries after about 2 s, 4 s, 8 s…
   (`retryBaseMs`, doubled at each attempt up to `retryMaxMs`, ±20%), and after
-  `maxDeliveryAttempts` attempts (10) the event becomes a dead letter;
+  `maxDeliveryAttempts` attempts (40) the event becomes a dead letter;
 - **the chat's later events wait**. The hub delivers the events of one app, bot and chat one at a
   time and in order, so they stay queued until this event is acknowledged or becomes a dead
   letter. With the default settings, an event whose handler is always too slow holds its chat for
-  about 19 minutes: 17 minutes of retry delays and ten timeouts of 10 seconds.
+  about 7 h 54 min: 7 h 47 min of retry delays and forty timeouts of 10 seconds.
 
 Keep the handler short. Work that can take longer, such as Telegram calls, an external API or a
 slow query, belongs in the background.

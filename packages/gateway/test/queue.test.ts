@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { verifySignature } from "@adilnouiri/telegram-hub-sdk";
 import { backoffMs } from "../src/queue.ts";
-import { ADMIN_KEY, baseConfig, messageUpdate, SIGNING_SECRET, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
+import { ADMIN_KEY, baseConfig, ENV, messageUpdate, SIGNING_SECRET, startFakeApp, startFakeTelegram, startHub, type FakeApp, type FakeTelegram, type TestHub } from "./helpers.ts";
 
 describe("backoff", () => {
   it("doubles from the base delay, caps it and stays within ±20% jitter", () => {
@@ -71,6 +71,26 @@ describe("delivery queue", () => {
     await hub.drain();
     const texts = app.events().map((event) => event.text);
     assert.deepEqual(texts, ["first", "first", "second"]);
+  });
+
+  it("with the default options, keeps retrying a delivery to a down app for at least six hours", async () => {
+    let clock = Date.now();
+    const down = await startHub(telegram, baseConfig("http://127.0.0.1:9", { options: {} }), ENV, () => clock);
+    try {
+      await down.webhook(messageUpdate("sent while the app redeploys"));
+      const firstAttempt = clock;
+      await down.hub.queue.drain();
+      for (let next = down.hub.ctx.store.nextDueAt(); next !== undefined; next = down.hub.ctx.store.nextDueAt()) {
+        clock = next;
+        await down.hub.queue.drain();
+      }
+      const dead = await down.api("GET", "/admin/jobs?status=dead", undefined, ADMIN_KEY);
+      assert.equal(dead.body.result.jobs.length, 1);
+      const hours = (clock - firstAttempt) / 3_600_000;
+      assert.ok(hours >= 6, `last attempt ${hours.toFixed(2)} hours after the first`);
+    } finally {
+      await down.close();
+    }
   });
 
   it("refuses admin calls without the admin key", async () => {
