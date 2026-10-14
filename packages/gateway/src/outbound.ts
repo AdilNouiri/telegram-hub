@@ -71,17 +71,17 @@ export function requireText(value: unknown, field: string): void {
   if (typeof value !== "string" || value.trim() === "") throw new HttpError(400, `${field} must be a non-empty string (empty or whitespace-only text is refused)`);
 }
 
-function parseMaybeJson(value: unknown): unknown {
+function parseMaybeJson(value: unknown, field: string): unknown {
   if (typeof value !== "string") return value;
   try {
     return JSON.parse(value);
   } catch {
-    throw new HttpError(400, "reply_markup is not valid JSON");
+    throw new HttpError(400, `${field} is not valid JSON`);
   }
 }
 
 function checkCallbackData(bot: BotConfig, app: string, replyMarkup: unknown): void {
-  const keyboard = (parseMaybeJson(replyMarkup) as { inline_keyboard?: unknown } | undefined)?.inline_keyboard;
+  const keyboard = (parseMaybeJson(replyMarkup, "reply_markup") as { inline_keyboard?: unknown } | undefined)?.inline_keyboard;
   if (!Array.isArray(keyboard)) return;
   const prefixes = callbackPrefixesOf(bot, app);
   for (const row of keyboard) {
@@ -99,11 +99,23 @@ function checkCallbackData(bot: BotConfig, app: string, replyMarkup: unknown): v
   }
 }
 
-/** Checks an app's Bot API call before it reaches Telegram; a decimal string `chat_id` becomes a number first. */
+/**
+ * Checks an app's Bot API call before it reaches Telegram. `chat_id`, `from_chat_id` (the chat that
+ * forwardMessage and copyMessage read from) and `reply_parameters.chat_id` (the chat of a quoted
+ * message) must pass the bot's access lists; a decimal string `chat_id` or `from_chat_id` becomes a number first.
+ */
 export function validateParams(bot: BotConfig, app: string, method: string, params: Record<string, unknown>): void {
   if (params.chat_id !== undefined) {
     params.chat_id = numericChatId(params.chat_id);
     checkOutboundChat(bot, params.chat_id);
+  }
+  if (params.from_chat_id !== undefined) {
+    params.from_chat_id = numericChatId(params.from_chat_id);
+    checkOutboundChat(bot, params.from_chat_id);
+  }
+  if (params.reply_parameters !== undefined) {
+    const quoted = (parseMaybeJson(params.reply_parameters, "reply_parameters") as { chat_id?: unknown } | null)?.chat_id;
+    if (quoted !== undefined) checkOutboundChat(bot, numericChatId(quoted));
   }
   if (method === "sendMessage" || method === "editMessageText") requireText(params.text, "text");
   if (params.caption !== undefined) requireText(params.caption, "caption");

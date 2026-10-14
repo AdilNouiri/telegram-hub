@@ -137,6 +137,11 @@ and reaches no app, whatever the access lists say.
   decimal string such as `"-1001234567890"`, as an app reads it from an environment variable:
   the hub turns the string into a number before this check and before sending. An `@username`
   never matches the lists, so a bot that has access lists refuses it (403).
+- The same check applies to the other chats a call names, which an app could otherwise use to
+  read from a chat outside the lists: `from_chat_id`, the chat that `forwardMessage` and
+  `copyMessage` take the message from (Telegram returns the sent message to the app), and
+  `reply_parameters.chat_id`, the chat of a message that a reply quotes. A chat outside the lists
+  is refused with a 403, as for `chat_id`.
 - Prompt buttons can require a role (`role` on the option or on the prompt): useful
   to reserve a billable action for an administrator.
 
