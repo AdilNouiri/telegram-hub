@@ -392,12 +392,23 @@ tg-hub groups add-topic client_notify venture
 | `HUB_PORT` / `PORT` | HTTP port: `HUB_PORT`, otherwise `PORT` (the one platforms such as Railway inject), otherwise 8080. The Docker image sets `HUB_PORT=8080`, so `PORT` has no effect there |
 | `HUB_HOST` | listening interface (default `0.0.0.0`) |
 | `HUB_LOG_LEVEL` | `debug`, `info` (default), `warn`, `error` |
-| `HUB_TRANSPORT` | forces `polling` or `webhook` for all bots (handy locally) |
+| `HUB_TRANSPORT` | forces `polling` or `webhook` for all bots (handy locally, with a test bot: see the warning below) |
 | `HUB_ADMIN_KEY` | admin API key, 32+ characters; without it, `/admin` is disabled |
 | `HUB_WEBHOOK_SECRET` | master secret (32+ chars) from which each bot's `secret_token` is derived; required in webhook mode |
 | `HUB_TELEGRAM_API_URL` | Bot API URL (default `https://api.telegram.org`), for a local Bot API server |
 | *`tokenEnv`* | one token per bot |
 | *`signingSecretEnv`* | one signing secret per app that receives events |
 | *`keyEnv`* | an app's key, if it is not given by `keySha256` |
+
+**Never poll with a production bot's token.** Before it polls, the hub calls `deleteWebhook`,
+because `getUpdates` does not work while a webhook is set
+(https://core.telegram.org/bots/api#getupdates). A local hub started with
+`HUB_TRANSPORT=polling` and the token of a bot that a deployed hub serves by webhook therefore
+deletes that bot's production webhook. The bot's updates (commands, button presses, replies) then
+go to the local hub, or wait at Telegram once the local hub stops, and Telegram keeps them for 24
+hours at most (https://core.telegram.org/bots/api#getting-updates). The deployed hub notices at its
+next webhook check, within 5 minutes: it sets the webhook again and raises an alert, and from then
+on the local hub's `getUpdates` fails with `409 Conflict`. For local work, create a separate test
+bot in @BotFather and give the local hub that bot's token.
 
 Node 24 reads a `.env` file without any dependency: `node --env-file=.env packages/gateway/dist/main.js`.

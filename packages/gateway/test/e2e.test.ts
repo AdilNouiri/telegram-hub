@@ -742,3 +742,63 @@ describe("health", () => {
     }
   });
 });
+
+describe("webhook check", () => {
+  const HUB_WEBHOOK_URL = "https://hub.example.com/telegram/ops/webhook";
+
+  it("sets the webhook again and raises one alert when Telegram has no webhook or another URL for the bot", async () => {
+    const telegram = await startFakeTelegram();
+    let clock = Date.now();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }), ENV, () => clock);
+    const alerts = () => telegram.callsTo("sendMessage").map((call) => String(call.params.text));
+    try {
+      telegram.setWebhookInfo({ url: HUB_WEBHOOK_URL, pending_update_count: 0 });
+      await hub.hub.checkWebhooks();
+      assert.equal(telegram.callsTo("setWebhook").length, 0, "the hub's own URL is left alone");
+
+      telegram.setWebhookInfo({ url: "", pending_update_count: 42 });
+      await hub.hub.checkWebhooks();
+      await hub.hub.checkWebhooks();
+      await hub.drain();
+      const sets = telegram.callsTo("setWebhook");
+      assert.equal(sets.length, 2, "each check sets the webhook again");
+      assert.deepEqual(sets[0]!.params, {
+        url: HUB_WEBHOOK_URL,
+        secret_token: hub.hub.ctx.config.bots.get("ops")!.webhookSecret,
+        allowed_updates: ["message", "edited_message", "callback_query", "my_chat_member"],
+      });
+      assert.deepEqual(alerts(), ["[telegram-hub] bot ops: Telegram has no webhook for this bot (pending updates: 42); the hub set it again"], "one alert for both checks");
+
+      clock += 10 * 60_000;
+      telegram.setWebhookInfo({ url: "https://dev.example.net/telegram/ops/webhook?key=secret-in-query", pending_update_count: 3 });
+      telegram.failNext("setWebhook", { error_code: 400, description: "Bad Request: bad webhook: Failed to resolve host" });
+      await hub.hub.checkWebhooks();
+      await hub.drain();
+      assert.equal(
+        alerts().at(-1),
+        "[telegram-hub] bot ops: the webhook points to another URL (host dev.example.net) than the hub's (pending updates: 3); setting it again failed: setWebhook failed (400): Bad Request: bad webhook: Failed to resolve host",
+      );
+      assert.ok(!alerts().join("\n").includes("secret-in-query"), "the alert gives the host only");
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("raises an alert when the bot cannot be set up at startup", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }));
+    try {
+      telegram.failNext("setWebhook", { error_code: 400, description: "Bad Request: bad webhook: Failed to resolve host" });
+      await hub.hub.start();
+      await hub.drain();
+      assert.deepEqual(
+        telegram.callsTo("sendMessage").map((call) => call.params.text),
+        ["[telegram-hub] bot ops: setup failed at startup: setWebhook failed (400): Bad Request: bad webhook: Failed to resolve host"],
+      );
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+});

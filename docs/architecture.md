@@ -185,8 +185,11 @@ duplicates, refused, unrouted, events queued, deliveries, sends, rate-limit wait
 alerts), queue depth by state, last update and last error per bot, RSS.
 `alerts` (optional): the hub itself sends to a chat the dead letters, the sends that
 Telegram refuses for good (a 4xx, for example a broadcast to a user who blocked the bot), the
-webhook errors reported by `getWebhookInfo` (checked every 5 min) and polling conflicts,
-at most once per type every 10 minutes. Apps post their own alerts to the same chat with
+webhook errors reported by `getWebhookInfo` (checked every 5 min), a webhook that is no longer
+the hub's URL at that check (deleted, for example by a local hub polling with the same token, or
+set to another URL), which the hub then sets again, a bot whose setup (`getMe`, `setWebhook`,
+`setMyCommands`) fails at startup, and polling conflicts, at most once per type every 10 minutes.
+Apps post their own alerts to the same chat with
 `POST /v1/alerts`, so that no app needs the chat's id or its bot. The hub prefixes each one with
 the app's name and queues it as its own job, at most once per app and key every 10 minutes. Each
 app has its own keys, so no app can silence another app's alerts or the hub's. An alert that

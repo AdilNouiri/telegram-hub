@@ -12,7 +12,10 @@ Without a public URL (a development machine, a machine behind a NAT), the hub wo
 do not set `publicUrl`, or force `HUB_TRANSPORT=polling`.
 
 The hub calls `setWebhook` (with `secret_token` and `allowed_updates`) and `setMyCommands` at
-every startup: changing the URL, the secret or the commands only requires a restart.
+every startup: changing the URL, the secret or the commands only requires a restart. A bot whose
+setup fails at startup raises an alert. Every 5 minutes, the hub also checks with
+`getWebhookInfo` that Telegram still sends each webhook bot's updates to the hub's URL; when the
+webhook is missing or points elsewhere, the hub sets it again and raises an alert.
 
 ## Preparing the secrets
 
