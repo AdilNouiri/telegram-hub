@@ -175,7 +175,7 @@ export class Queue {
         // Bad request, bot blocked, chat not found: retrying cannot help.
         this.ctx.store.finishJob(job.id, "failed", now(), { error: error.description });
         this.ctx.log.warn("send failed", { job: job.id, app: job.app, bot: job.bot, error: error.description });
-        // A refused alert is only logged: alerting about it would go to the same chat and fail again.
+        // A refused alert raises no alert, which would go to the same chat and fail again: /healthz reports it.
         if (job.app !== HUB_APP) raiseAlert(this.ctx, `failed:send:${job.app}`, `send job ${job.id} for app "${job.app}" failed: ${error.description}`);
         return;
       }

@@ -190,11 +190,14 @@ at most once per type every 10 minutes. Apps post their own alerts to the same c
 `POST /v1/alerts`, so that no app needs the chat's id or its bot. The hub prefixes each one with
 the app's name and queues it as its own job, at most once per app and key every 10 minutes. Each
 app has its own keys, so no app can silence another app's alerts or the hub's. An alert that
-Telegram refuses is only logged (`send failed` with app `_hub`): alerting about it would fail the
-same way. `/healthz` answers 503 once the hub's own Bot API
+Telegram refuses (`send failed` with app `_hub` in the log), or that is dead-lettered, raises no
+other alert, since that alert would go to the same chat and fail the same way.
+`/healthz` answers 503 once the hub's own Bot API
 calls for a bot (`getUpdates`, or that `getWebhookInfo` check) have failed for 10 minutes or
-more, so an external monitor also sees a revoked token or an unreachable Bot API, which no
-alert can report since the alert would go through the same Bot API.
+more, and while a message to the alert chat was refused or dead-lettered in the last 24 hours. An
+external monitor therefore also sees a revoked token, an unreachable Bot API and an alert chat that
+no longer takes the hub's messages (a deleted topic, a bot removed from the group), which no alert
+can report since the alert would go through the same Bot API or to the same chat.
 
 ## Verified Telegram facts
 

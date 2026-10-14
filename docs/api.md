@@ -803,8 +803,10 @@ const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key
 | `key` | no | 1 to 64 characters among `A-Z`, `a-z`, `0-9`, `:`, `.`, `_` and `-`; alerts of the same app with the same key within 10 minutes are collapsed into the first one. Without a key, the hub uses a hash of the text, so only the same text is collapsed |
 
 - The hub posts `[<app>] <text>`, where `<app>` is the calling app's name in the configuration. The
-  message goes through the hub's queue as one of the hub's own jobs: an alert that Telegram refuses
-  is only logged, like the hub's own alerts.
+  message goes through the hub's queue as one of the hub's own jobs, like the hub's own alerts. An
+  alert that Telegram refuses, or that is dead-lettered after its retries, raises no other alert,
+  which would go to the same chat and fail the same way: `/healthz` answers 503 for the next 24
+  hours instead ([Administration](#administration)).
 - The answer is `{ "ok": true, "result": { "sent": true } }` when the alert was queued, or
   `"sent": false` when an alert with the same key was posted less than 10 minutes earlier.
   `"sent": true` means the message is queued, not yet delivered by Telegram.
@@ -821,7 +823,7 @@ const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key
 
 | path | purpose |
 |---|---|
-| `GET /healthz` | no authentication; also checks the database. `200 {"ok":true}`, or `503 {"ok":false,"description":...}` once a bot's Bot API calls have failed for 10 minutes or more (`getUpdates` in polling, the `getWebhookInfo` check every 5 minutes in webhook mode); `/admin/metrics` shows which bot and its last error |
+| `GET /healthz` | no authentication; also checks the database. `200 {"ok":true}`, or `503 {"ok":false,"description":...}` with a short reason: once a bot's Bot API calls have failed for 10 minutes or more (`getUpdates` in polling, the `getWebhookInfo` check every 5 minutes in webhook mode), `/admin/metrics` shows which bot and its last error; and while a message to the alert chat (a hub alert or an app's `POST /v1/alerts`) was refused by Telegram or dead-lettered in the last 24 hours, `GET /admin/jobs?app=_hub&status=failed` (or `status=dead`) lists them. Replaying the dead ones (`tg-hub replay --app _hub`) ends the 503 once they are sent; refused ones count for 24 hours |
 | `GET /admin/metrics` | counters, queue depth by state, last error and last update per bot, memory |
 | `GET /admin/bots` | `getMe` and `getWebhookInfo` of each bot |
 | `POST /admin/bots/<bot>/webhook` | (re)register the webhook (`setWebhook`) |
