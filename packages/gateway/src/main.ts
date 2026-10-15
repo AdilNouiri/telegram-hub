@@ -6,7 +6,7 @@ import { startErrorReporting } from "./sentry.ts";
 
 const env = process.env;
 const log = createLogger((env.HUB_LOG_LEVEL as LogLevel | undefined) ?? "info", undefined, (message, fields) => errors?.capture(message, fields));
-const errors = startErrorReporting(env, log.scrub);
+const errors = await startErrorReporting(env, log.scrub);
 
 function parseInline(text: string) {
   let raw: unknown;

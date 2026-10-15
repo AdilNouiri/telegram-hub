@@ -1,4 +1,4 @@
-import * as Sentry from "@sentry/node";
+import type * as SentryNode from "@sentry/node";
 
 // Values that never reach Sentry: credentials, message content, and the people and chats involved.
 const PRIVATE_KEY = /token|secret|key|authorization|password|cookie|chat|user|from|phone|^text$|^caption$/i;
@@ -16,12 +16,14 @@ export interface ErrorReporter {
 }
 
 /**
- * Starts Sentry when `SENTRY_DSN` is set; without it, returns undefined and sends nothing.
+ * Starts Sentry when `SENTRY_DSN` is set; without it, the SDK is not even loaded, nothing is sent
+ * and the result is undefined.
  * `scrub` is the logger's, so the bot tokens and secrets the hub registered are removed too.
  */
-export function startErrorReporting(env: NodeJS.ProcessEnv, scrub: (text: string) => string): ErrorReporter | undefined {
+export async function startErrorReporting(env: NodeJS.ProcessEnv, scrub: (text: string) => string): Promise<ErrorReporter | undefined> {
   if (!env.SENTRY_DSN) return undefined;
   const text = (value: string) => scrub(value).replace(URL_TOKEN_PATTERN, "$1[REDACTED]").replace(CHAT_ID_PATTERN, "[CHAT]");
+  const Sentry = await import("@sentry/node");
   Sentry.init({
     dsn: env.SENTRY_DSN,
     environment: env.RAILWAY_ENVIRONMENT_NAME ?? env.NODE_ENV ?? "development",
@@ -43,7 +45,7 @@ export function startErrorReporting(env: NodeJS.ProcessEnv, scrub: (text: string
     // Node's own default: an unhandled rejection stops the process, so the platform restarts it.
     integrations: [Sentry.onUnhandledRejectionIntegration({ mode: "strict" })],
     beforeSend: (event) => scrubEvent(event, text),
-    beforeBreadcrumb: (breadcrumb) => scrubFields(breadcrumb, text, 0) as Sentry.Breadcrumb,
+    beforeBreadcrumb: (breadcrumb) => scrubFields(breadcrumb, text, 0) as SentryNode.Breadcrumb,
   });
   return {
     capture(message, fields) {
@@ -57,14 +59,14 @@ export function startErrorReporting(env: NodeJS.ProcessEnv, scrub: (text: string
 }
 
 /** Removes from an event what must not leave the hub: secrets, message text, chats and people. */
-export function scrubEvent(event: Sentry.ErrorEvent, text: (value: string) => string): Sentry.ErrorEvent {
+export function scrubEvent(event: SentryNode.ErrorEvent, text: (value: string) => string): SentryNode.ErrorEvent {
   if (event.message) event.message = text(event.message);
   for (const exception of event.exception?.values ?? []) if (exception.value) exception.value = text(exception.value);
   // A request's headers carry the apps' keys and its body carries messages: keep the method and path.
   if (event.request) event.request = { ...(event.request.method ? { method: event.request.method } : {}), ...(event.request.url ? { url: text(event.request.url.split("?")[0]!) } : {}) };
   delete event.user;
   if (event.extra) event.extra = scrubFields(event.extra, text, 0) as Record<string, unknown>;
-  if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.map((breadcrumb) => scrubFields(breadcrumb, text, 0) as Sentry.Breadcrumb);
+  if (event.breadcrumbs) event.breadcrumbs = event.breadcrumbs.map((breadcrumb) => scrubFields(breadcrumb, text, 0) as SentryNode.Breadcrumb);
   return event;
 }
 

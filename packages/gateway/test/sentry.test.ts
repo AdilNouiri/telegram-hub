@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
@@ -24,9 +24,23 @@ async function fakeSentry(): Promise<{ dsn: string; envelopes: string[]; server:
 }
 
 describe("error reporting", () => {
-  it("starts nothing without SENTRY_DSN", () => {
-    assert.equal(startErrorReporting({}, (text) => text), undefined);
+  it("starts nothing without SENTRY_DSN", async () => {
+    assert.equal(await startErrorReporting({}, (text) => text), undefined);
     assert.equal(Sentry.isInitialized(), false);
+  });
+
+  it("does not even load the SDK without SENTRY_DSN", () => {
+    // This test file imports the SDK itself, so a separate process records what gets loaded.
+    const module = new URL("../src/sentry.ts", import.meta.url).href;
+    const script = `import { registerHooks } from "node:module";
+      const resolved = [];
+      registerHooks({ resolve: (specifier, context, next) => { const result = next(specifier, context); resolved.push(result.url); return result; } });
+      const { startErrorReporting } = await import(${JSON.stringify(module)});
+      await startErrorReporting({}, (text) => text);
+      console.log(JSON.stringify({ module: resolved.includes(${JSON.stringify(module)}), sdk: resolved.filter((url) => url.includes("/@sentry/")) }));`;
+    const child = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(child.stdout), { module: true, sdk: [] });
   });
 
   it("sends a logged error with its stack trace, without the bot token, the chat id or the message text", async () => {
@@ -34,7 +48,7 @@ describe("error reporting", () => {
     try {
       const log = createLogger("error", () => {}, (message, fields) => reporter.capture(message, fields));
       log.addSecret(SIGNING_SECRET);
-      const reporter = startErrorReporting({ SENTRY_DSN: sentry.dsn }, log.scrub)!;
+      const reporter = (await startErrorReporting({ SENTRY_DSN: sentry.dsn }, log.scrub))!;
       // Built at run time: Sentry also sends the source lines around each stack frame, where a
       // literal written here would show up.
       const chatId = -(1_001_234_567_890 + Number("0"));
@@ -60,7 +74,7 @@ describe("error reporting", () => {
     try {
       const module = new URL("../src/sentry.ts", import.meta.url).href;
       const script = `import { startErrorReporting } from ${JSON.stringify(module)};
-        startErrorReporting({ SENTRY_DSN: ${JSON.stringify(sentry.dsn)} }, (text) => text);
+        await startErrorReporting({ SENTRY_DSN: ${JSON.stringify(sentry.dsn)} }, (text) => text);
         Promise.reject(new Error("rejected and never handled"));
         setTimeout(() => {}, 10_000);`;
       const child = spawn(process.execPath, ["--input-type=module", "--eval", script], { stdio: "ignore" });
