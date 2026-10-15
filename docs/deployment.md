@@ -148,6 +148,9 @@ Every app installs the same package; there is nothing to publish per app.
 
 GitHub Packages only accepts a personal access token (classic) to install a package, with at
 least the `read:packages` scope. Create one with only that scope for the builds of the apps.
+Give it an expiration date, and add that date to `jobs/expiry-watch/config.json` of the
+`cron-jobs` repository: once the token expires, every `npm ci` of the apps fails, and the
+expiry-watch job announces the renewal before that day.
 
 1. Add an `.npmrc` next to the app's `package.json`. It holds no secret and is committed:
 
