@@ -680,10 +680,11 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 | `POST /v1/alerts` | `{ text, key? }`: an alert in the hub's alert chat, without any bot permission ([Alerts](#alerts)) |
 
 Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
-401 missing or wrong key, 403 bot, method or chat not allowed, 404 unknown, 409 prompt already
-closed, 429 rate limit (with `retry_after`), 502 Telegram unreachable, 503 no alert chat in the
-hub configuration (`POST /v1/alerts`). Errors from Telegram are returned with their code and
-description.
+401 missing or wrong key, 403 bot, method or chat not allowed (a `chat_id`, `from_chat_id` or
+`reply_parameters.chat_id` outside the bot's [access lists](configuration.md#access-control)),
+404 unknown, 409 prompt already closed, 429 rate limit (with `retry_after`), 502 Telegram
+unreachable, 503 no alert chat in the hub configuration (`POST /v1/alerts`). Errors from Telegram
+are returned with their code and description.
 
 ### Sending to a named group
 

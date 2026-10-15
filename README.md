@@ -156,7 +156,8 @@ example: [docs/api.md](docs/api.md).
   signature or a timestamp outside the window (5 minutes by default, against replay).
 - **Access control**: lists of chats and users per bot and per route, roles
   (for example only an `admin` can press "Publish"). What is refused is ignored and logged
-  at debug level. A bot's chat list also limits the recipients of outgoing messages.
+  at debug level. A bot's chat list also limits the chats an app's call names: the recipient,
+  the chat a forward or copy reads from, and the chat of a quoted message.
 - **Buttons**: an app can only put prefixes routed to it in `callback_data`;
   the prefix `h` is reserved for hub prompts. Empty texts are refused (400).
 - **Admin**: `/admin/*` requires `HUB_ADMIN_KEY` (disabled if the variable is absent).

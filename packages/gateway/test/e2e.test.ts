@@ -173,6 +173,22 @@ describe("end to end", () => {
     assert.equal(telegram.callsTo("sendMessage").length, 3, "nothing refused reached Telegram");
   });
 
+  it("refuses a forward, a copy or a quoted reply whose source chat is outside the access list, as it refuses a send there", async () => {
+    const refused = (call: Promise<unknown>) => assert.rejects(call, (error: HubApiError) => error.status === 403 && /access list/.test(error.description));
+    await refused(sdk.call("forwardMessage", { chat_id: OWNER, from_chat_id: STRANGER, message_id: 5 }));
+    await refused(sdk.call("copyMessage", { chat_id: OWNER, from_chat_id: String(STRANGER), message_id: 5 }));
+    await refused(sdk.call("forwardMessage", { chat_id: OWNER, from_chat_id: "@some_channel", message_id: 5 }));
+    await refused(sdk.send({ chatId: OWNER, text: "quote", extra: { reply_parameters: { message_id: 5, chat_id: STRANGER } } }));
+    await refused(sdk.sendDocument({ chatId: OWNER, file: { data: Buffer.from("x"), filename: "x.txt" }, extra: { reply_parameters: { message_id: 5, chat_id: STRANGER } } }));
+    await refused(sdk.broadcast({ chatIds: [OWNER], method: "copyMessage", params: { from_chat_id: STRANGER, message_id: 5 } }));
+    assert.equal(telegram.calls.length, 0, "nothing refused reached Telegram");
+
+    await sdk.call("forwardMessage", { chat_id: OWNER, from_chat_id: String(GROUP), message_id: 5 });
+    assert.equal(telegram.callsTo("forwardMessage")[0]!.params.from_chat_id, GROUP, "Telegram receives the number");
+    await sdk.send({ chatId: OWNER, text: "quote", extra: { reply_parameters: { message_id: 5, chat_id: GROUP } } });
+    assert.deepEqual(telegram.callsTo("sendMessage")[0]!.params.reply_parameters, { message_id: 5, chat_id: GROUP });
+  });
+
   it("routes an app's own button presses to it by callback prefix", async () => {
     await pressAndDrain("rv:approve:1", {});
     const event = app.events[0]!;
