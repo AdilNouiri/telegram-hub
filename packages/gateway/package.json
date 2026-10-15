@@ -19,6 +19,7 @@
     "telegram-hub-gateway": "./dist/main.js"
   },
   "dependencies": {
-    "@adilnouiri/telegram-hub-sdk": "0.1.0"
+    "@adilnouiri/telegram-hub-sdk": "0.1.0",
+    "@sentry/node": "11.7.0"
   }
 }

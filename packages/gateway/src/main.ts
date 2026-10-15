@@ -2,9 +2,11 @@
 import { ConfigError, loadConfig, parseConfig } from "./config.ts";
 import { createHub } from "./hub.ts";
 import { createLogger, type LogLevel } from "./log.ts";
+import { startErrorReporting } from "./sentry.ts";
 
 const env = process.env;
-const log = createLogger((env.HUB_LOG_LEVEL as LogLevel | undefined) ?? "info");
+const log = createLogger((env.HUB_LOG_LEVEL as LogLevel | undefined) ?? "info", undefined, (message, fields) => errors?.capture(message, fields));
+const errors = startErrorReporting(env, log.scrub);
 
 function parseInline(text: string) {
   let raw: unknown;
@@ -38,8 +40,9 @@ try {
     log.info("shutting down", { signal });
     hub.stop().then(
       () => process.exit(0),
-      (error: unknown) => {
+      async (error: unknown) => {
         log.error("shutdown failed", { error });
+        await errors?.flush(2000);
         process.exit(1);
       },
     );
@@ -49,5 +52,7 @@ try {
 } catch (error) {
   if (error instanceof ConfigError) log.error(error.message);
   else log.error("startup failed", { error });
+  // process.exit drops the events still queued, so the startup error would never reach Sentry.
+  await errors?.flush(2000);
   process.exit(1);
 }

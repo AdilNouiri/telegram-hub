@@ -12,9 +12,19 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
   /** Registers a secret value that must never appear in output. */
   addSecret(value: string): void;
+  /** Replaces bot tokens and registered secrets in a text. */
+  scrub(text: string): string;
 }
 
-export function createLogger(level: LogLevel = "info", write: (line: string) => void = (line) => process.stdout.write(line + "\n")): Logger {
+/**
+ * `onError` receives every error entry with its fields as they were logged, before cleaning, so
+ * an error reporter keeps the stack trace; it must scrub what it sends.
+ */
+export function createLogger(
+  level: LogLevel = "info",
+  write: (line: string) => void = (line) => process.stdout.write(line + "\n"),
+  onError?: (message: string, fields?: Record<string, unknown>) => void,
+): Logger {
   const minimum = LEVELS[level] ?? LEVELS.info;
   const secrets = new Set<string>();
 
@@ -39,6 +49,7 @@ export function createLogger(level: LogLevel = "info", write: (line: string) => 
     if (LEVELS[entryLevel] < minimum) return;
     const entry = { time: new Date().toISOString(), level: entryLevel, msg: scrub(message), ...(fields ? (clean(fields, 0) as object) : {}) };
     write(JSON.stringify(entry));
+    if (entryLevel === "error") onError?.(message, fields);
   }
 
   return {
@@ -49,5 +60,6 @@ export function createLogger(level: LogLevel = "info", write: (line: string) => 
     addSecret(value) {
       if (value.length >= 8) secrets.add(value);
     },
+    scrub,
   };
 }
