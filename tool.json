@@ -11,7 +11,7 @@
     },
     {
       "label": "Dependencies",
-      "text": "None at runtime besides Node.js 24"
+      "text": "Node.js 24; `@sentry/node`, loaded only when `SENTRY_DSN` is set"
     }
   ],
   "commands": ["npm start", "npm run tg-hub"],

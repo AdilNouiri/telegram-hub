@@ -109,7 +109,9 @@ export class Queue {
     const attempts = job.attempts + 1;
     if (attempts >= options.maxDeliveryAttempts) {
       this.ctx.store.finishJob(job.id, "dead", now, { error });
-      this.ctx.log.warn("job dead-lettered", { job: job.id, kind: job.kind, app: job.app, bot: job.bot, attempts, error });
+      // A lost hub alert has no other channel left, so it is an error, which also goes to Sentry.
+      const logFailure = job.app === HUB_APP ? this.ctx.log.error : this.ctx.log.warn;
+      logFailure("job dead-lettered", { job: job.id, kind: job.kind, app: job.app, bot: job.bot, attempts, error });
       if (job.app !== HUB_APP) raiseAlert(this.ctx, `dead:${job.kind}:${job.app}`, `${job.kind} job ${job.id} for app "${job.app}" dead-lettered after ${attempts} attempts: ${error}`);
       return;
     }
@@ -174,8 +176,10 @@ export class Queue {
       if (error instanceof TelegramError && error.errorCode >= 400 && error.errorCode < 500) {
         // Bad request, bot blocked, chat not found: retrying cannot help.
         this.ctx.store.finishJob(job.id, "failed", now(), { error: error.description });
-        this.ctx.log.warn("send failed", { job: job.id, app: job.app, bot: job.bot, error: error.description });
-        // A refused alert raises no alert, which would go to the same chat and fail again: /healthz reports it.
+        // A refused alert raises no alert, which would go to the same chat and fail again: /healthz
+        // reports it, and as an error it also goes to Sentry.
+        const logFailure = job.app === HUB_APP ? this.ctx.log.error : this.ctx.log.warn;
+        logFailure("send failed", { job: job.id, app: job.app, bot: job.bot, error: error.description });
         if (job.app !== HUB_APP) raiseAlert(this.ctx, `failed:send:${job.app}`, `send job ${job.id} for app "${job.app}" failed: ${error.description}`);
         return;
       }

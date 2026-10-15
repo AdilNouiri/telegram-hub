@@ -35,9 +35,11 @@ What the hub takes care of:
   Telegram account): create and delete groups, add, remove or move bots, and print the
   configuration lines for the hub.
 
-No runtime dependency outside Node.js: `node:http`, `node:sqlite`, `node:crypto`,
-`fetch`. Configuration is JSON (no YAML dependency). Only `tg-group-admin`, which runs on your
-machine and is never installed with the hub, has a dependency: its MTProto library.
+Node.js provides what the hub needs: `node:http`, `node:sqlite`, `node:crypto`, `fetch`. The one
+runtime dependency, `@sentry/node`, is loaded only when `SENTRY_DSN` is set, to send the hub's
+errors to Sentry ([environment variables](docs/configuration.md#environment-variables)).
+Configuration is JSON (no YAML dependency). `tg-group-admin`, which runs on your machine and is
+never installed with the hub, has its own dependency: its MTProto library.
 
 ## Quick start in 5 minutes (local, long polling)
 
@@ -177,10 +179,13 @@ example: [docs/api.md](docs/api.md).
 - Automatic splitting of long messages only applies to plain text (without
   `parse_mode` or `entities`).
 - Measured footprint (Node 24.21, Linux x86-64, one bot in long polling against a fake local
-  Bot API server, 5 `getUpdates` calls per second): RSS of about 72 MB at startup, levelling off
-  around 100 MB after a few minutes, JavaScript heap stable between 10 and 12 MB. No
-  third-party runtime dependency (production `node_modules`: 28 KB of links), Docker image
-  = `node:24-slim` + about 1 MB.
+  Bot API server, 5 `getUpdates` calls per second, without `SENTRY_DSN`): RSS of about 72 MB at
+  startup, levelling off around 100 MB after a few minutes, JavaScript heap stable between 10
+  and 12 MB. With `SENTRY_DSN` set, loading and starting `@sentry/node` adds about 55 MB of RSS
+  and 14 MB of heap (the SDK measured on its own). Production `node_modules`: about 83 MB, all of
+  it `@sentry/node` and the packages it depends on
+  ([deployment](docs/deployment.md#memory-and-footprint)); Docker image = `node:24-slim` + about
+  84 MB.
 - Out of scope: payments, inline mode, Mini Apps, business accounts, and Claude Code Channels
   (which needs its own bot, separate from the hub).
 

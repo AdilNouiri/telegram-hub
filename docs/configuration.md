@@ -401,6 +401,7 @@ tg-hub groups add-topic client_notify venture
 | `HUB_ADMIN_KEY` | admin API key, 32+ characters; without it, `/admin` is disabled |
 | `HUB_WEBHOOK_SECRET` | master secret (32+ chars) from which each bot's `secret_token` is derived; required in webhook mode |
 | `HUB_TELEGRAM_API_URL` | Bot API URL (default `https://api.telegram.org`), for a local Bot API server |
+| `SENTRY_DSN` | Sentry project that receives every error the hub logs, an uncaught exception, and a hub alert that could not be sent or was dead-lettered; without it, the SDK is not loaded and nothing is sent. Events carry no token, secret, message text, chat id or user, and no request headers or body. On Railway, `RAILWAY_GIT_COMMIT_SHA` becomes the event's release and `RAILWAY_ENVIRONMENT_NAME` its environment |
 | *`tokenEnv`* | one token per bot |
 | *`signingSecretEnv`* | one signing secret per app that receives events |
 | *`keyEnv`* | an app's key, if it is not given by `keySha256` |

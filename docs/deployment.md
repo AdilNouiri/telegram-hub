@@ -45,7 +45,8 @@ docker run -d --name telegram-hub --restart unless-stopped \
 ```
 
 `/etc/telegram-hub/hub.env` (permissions `600`) contains the tokens and secrets. The image (about
-1 MB on top of `node:24-slim`) runs as the `node` user, writes to `/data` and exposes
+84 MB on top of `node:24-slim`, nearly all of it `@sentry/node` and its dependencies, see
+[memory and footprint](#memory-and-footprint)) runs as the `node` user, writes to `/data` and exposes
 a `HEALTHCHECK` on `/healthz`, which fails when the database fails, when a bot's Bot API
 calls have failed for 10 minutes, or when a message to the alert chat was refused or
 dead-lettered in the last 24 hours and none has been delivered there since
@@ -233,12 +234,19 @@ Change `HUB_ADMIN_KEY` and restart.
 
 ## Memory and footprint
 
-Measured figures: see the [README](../README.md#limits). No runtime dependency is
-installed in production: the image's `node_modules` only contains links to the
-repository's packages. `tools/group-admin` ([group-admin.md](group-admin.md)) has its own
+Measured figures: see the [README](../README.md#limits). The one runtime dependency installed in
+production is `@sentry/node`, with the packages it depends on: the image's `node_modules` holds
+about 83 MB (measured with `du` after `npm ci --omit=dev` on 2026-10-15), next to links to the
+repository's packages. The hub loads it only when `SENTRY_DSN` is set; without it, the process
+loads none of these packages. About 29 MB of them are never loaded even with `SENTRY_DSN`:
+`@sentry/node` 11 depends on `@sentry/bundler-plugins`, which brings Sentry's `sentry` CLI,
+`oxc-parser` and `glob`, for its bundler entry points (`@sentry/node/vite`, `/webpack`, `/rollup`,
+`/esbuild`), which the hub does not use. With `SENTRY_DSN` set, loading and starting the SDK adds
+about 55 MB of RSS and 14 MB of JavaScript heap (measured on 2026-10-15, Node 24.21, the SDK on
+its own). `tools/group-admin` ([group-admin.md](group-admin.md)) has its own
 lockfile and is not an npm workspace, so neither the image nor `npm ci` at the root installs
 it; `.dockerignore` also leaves it out of the image's build context. On a small machine, `NODE_OPTIONS=--max-old-space-size=64` bounds the
-JavaScript heap (a 3-minute idle test with 16 MB ran without errors).
+JavaScript heap (a 3-minute idle test with 16 MB ran without errors, without `SENTRY_DSN`).
 
 File uploads ([api.md](api.md#uploading-files)) need more room, outside the JavaScript heap: the hub
 holds several copies of an upload while it handles it. Measured on 2026-10-12 (Node 24.21, Linux
