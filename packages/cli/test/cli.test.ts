@@ -65,6 +65,20 @@ describe("tg-hub", () => {
     await assert.rejects(run(["groups", "rename", "notify", "client"], withFetch), UsageError);
   });
 
+  it("groups add-link prints the expiry in the time zone of the computer", async () => {
+    const fakeFetch = (async () => Response.json({ ok: true, result: { url: "https://t.me/notify_bot?startgroup=hg_x", expiresAt: "2026-10-10T00:00:00.000Z" } })) as unknown as typeof fetch;
+    const session = io({ HUB_URL: "http://hub.test", HUB_ADMIN_KEY: "admin-key" });
+    const previous = process.env.TZ;
+    process.env.TZ = "Asia/Bangkok";
+    try {
+      assert.equal(await run(["groups", "add-link", "notify", "client"], { ...session.io, fetch: fakeFetch }), 0);
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+    assert.match(session.lines.join("\n"), /it works once, until 10 October 2026 at 07:00 GMT\+7\)/);
+  });
+
   it("groups add-topic asks the hub for the bot's topic, with an optional name", async () => {
     const requests: { url: string; init: RequestInit }[] = [];
     const fakeFetch = (async (url: string, init: RequestInit) => {

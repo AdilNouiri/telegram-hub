@@ -46,6 +46,10 @@ export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function localTime(iso: string): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" }).format(new Date(iso));
+}
+
 export function newAppKey(): string {
   return `thk_${randomBytes(32).toString("base64url")}`;
 }
@@ -226,7 +230,7 @@ export async function run(args: string[], io: Io): Promise<number> {
       }
       const rights = flag(rest, "--admin");
       const link = (await admin(io, "POST", `${path}/link`, rights ? { admin: rights.split("+").filter(Boolean) } : {})) as { url: string; expiresAt: string };
-      print(`Open this link in Telegram and pick the group (it works once, until ${link.expiresAt}):\n  ${link.url}`);
+      print(`Open this link in Telegram and pick the group (it works once, until ${localTime(link.expiresAt)}):\n  ${link.url}`);
       return 0;
     }
     case "send": {
