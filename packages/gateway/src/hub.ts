@@ -30,6 +30,14 @@ const POLL_HTTP_MARGIN_MS = 10_000;
 const MAINTENANCE_INTERVAL_MS = 60_000;
 const WEBHOOK_CHECK_INTERVAL_MS = 5 * 60_000;
 
+// getWebhookInfo: https://core.telegram.org/bots/api#getwebhookinfo
+interface WebhookInfo {
+  url?: string;
+  pending_update_count?: number;
+  last_error_date?: number;
+  last_error_message?: string;
+}
+
 /** Update types the hub subscribes to; chat_member is only delivered when asked for explicitly. */
 export function allowedUpdates(bot: BotConfig): string[] {
   const kinds = ["message", "edited_message", "callback_query", "my_chat_member"];
@@ -193,8 +201,9 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
   async function checkWebhooks(): Promise<void> {
     for (const [name, bot] of bots) {
       if (bot.config.transport !== "webhook") continue;
+      let info: WebhookInfo;
       try {
-        const info = await bot.client.call<{ last_error_date?: number; last_error_message?: string; pending_update_count?: number }>("getWebhookInfo");
+        info = await bot.client.call<WebhookInfo>("getWebhookInfo");
         delete bot.apiFailingSince;
         if (info.last_error_date && info.last_error_date !== bot.lastWebhookErrorDate) {
           bot.lastWebhookErrorDate = info.last_error_date;
@@ -204,8 +213,24 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
       } catch (error) {
         bot.apiFailingSince ??= now();
         log.warn("getWebhookInfo failed", { bot: name, error });
+        continue;
       }
+      if (info.url !== webhookUrl(config, name)) await restoreWebhook(name, info);
     }
+  }
+
+  async function restoreWebhook(name: string, info: WebhookInfo): Promise<void> {
+    // Only the host: the path or query of a URL set by someone else could hold a secret.
+    const found = info.url ? `the webhook points to another URL (host ${URL.parse(info.url)?.host}) than the hub's` : "Telegram has no webhook for this bot";
+    let outcome = "the hub set it again";
+    try {
+      await setWebhook(name);
+    } catch (error) {
+      outcome = `setting it again failed: ${(error as Error).message}`;
+    }
+    const detail = `${found} (pending updates: ${info.pending_update_count ?? "?"}); ${outcome}`;
+    bots.get(name)!.lastError = { at: now(), message: `webhook: ${detail}` };
+    raiseAlert(ctx, `webhook-url:${name}`, `bot ${name}: ${detail}`);
   }
 
   async function maintenance(): Promise<void> {
@@ -229,6 +254,7 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
       } catch (error) {
         bot.lastError = { at: now(), message: (error as Error).message };
         log.error("bot setup failed; the hub keeps running and retries webhook/commands on the admin endpoints", { bot: name, error });
+        raiseAlert(ctx, `setup:${name}`, `bot ${name}: setup failed at startup: ${(error as Error).message}`);
       }
       if (bot.config.transport === "polling") pollers.push(pollLoop(bot));
     }

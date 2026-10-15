@@ -88,7 +88,9 @@ What changes:
 - the public webhook route disappears from the app: only the hub receives webhooks, with
   `secret_token` verification; the allow-list becomes the bot's `access.chats`;
 - local development no longer has a special mode: the local hub runs in polling
-  (`HUB_TRANSPORT=polling`) and delivers to the local app (`deliveryUrl: http://localhost:3000/…`);
+  (`HUB_TRANSPORT=polling`) with a separate test bot, never the production bot's token
+  ([why](configuration.md#environment-variables)), and delivers to the local app
+  (`deliveryUrl: http://localhost:3000/…`);
 - the buttons become a **prompt**: no more `callback_data` to encode or
   `answerCallbackQuery` to call.
 

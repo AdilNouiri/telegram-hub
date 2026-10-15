@@ -828,7 +828,7 @@ const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key
 | `GET /admin/metrics` | counters, queue depth by state, last error and last update per bot, memory |
 | `GET /admin/bots` | `getMe` and `getWebhookInfo` of each bot |
 | `POST /admin/bots/<bot>/webhook` | (re)register the webhook (`setWebhook`) |
-| `DELETE /admin/bots/<bot>/webhook?drop_pending_updates=true` | delete the webhook |
+| `DELETE /admin/bots/<bot>/webhook?drop_pending_updates=true` | delete the webhook; for a bot in webhook mode, the hub's next webhook check (within 5 minutes) sets it again and raises an alert |
 | `POST /admin/bots/<bot>/commands` | publish the described commands (`setMyCommands`) |
 | `GET /admin/jobs?status=dead&app=<app>&limit=50&payload=true` | jobs by state (`pending`, `done`, `failed`, `dead`); content only with `payload=true` |
 | `POST /admin/jobs/replay` | `{ "id": 12 }`, `{ "app": "ops-api" }` or `{}` (all dead letters) |
