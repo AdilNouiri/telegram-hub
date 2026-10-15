@@ -124,6 +124,22 @@ describe("end to end", () => {
     assert.ok(hub.logs.some((line) => line.includes('"level":"error"') && line.includes(`"update":${update.update_id}`)));
   });
 
+  it("raises an alert for an update it cannot process", async () => {
+    const alerting = await startHub(telegram, baseConfig(app.url, { alerts: { bot: "ops", chatId: OWNER } }));
+    try {
+      const update = memberUpdate(OWNER, "kicked");
+      delete (update.my_chat_member as { new_chat_member?: unknown }).new_chat_member;
+      assert.equal((await alerting.webhook(update)).status, 200);
+      await alerting.drain();
+      const alerts = telegram.callsTo("sendMessage");
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0]!.params.chat_id, OWNER);
+      assert.match(String(alerts[0]!.params.text), new RegExp(`^\\[telegram-hub\\] bot ops: update ${update.update_id} was dropped after a processing error: .+`));
+    } finally {
+      await alerting.close();
+    }
+  });
+
   it("drops updates from chats outside the access list", async () => {
     await deliver(messageUpdate("intruder", { chatId: STRANGER }));
     assert.equal(app.events.length, 0);
@@ -752,6 +768,64 @@ describe("health", () => {
       // The fourth call starts after the third one succeeded.
       await getUpdatesCalls(4);
       assert.equal((await health(hub)).status, 200);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("answers 503 while a message to the alert chat failed or was dead-lettered in the last 24 hours", async () => {
+    const telegram = await startFakeTelegram();
+    let offset = 0;
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: GROUP, threadId: 6 } }), ENV, () => Date.now() + offset);
+    const expected503 = { ok: false, description: "1 message(s) to the alert chat failed or were dead-lettered in the last 24 hours, and none was delivered after them" };
+    try {
+      telegram.failNext("sendMessage", BAD_GATEWAY, BAD_GATEWAY, BAD_GATEWAY);
+      assert.deepEqual(await hub.api("POST", "/v1/alerts", { text: "Disk almost full", key: "disk" }), { status: 200, body: { ok: true, result: { sent: true } } });
+      await hub.drain();
+      const dead = await health(hub);
+      assert.equal(dead.status, 503, "dead-lettered after maxDeliveryAttempts");
+      assert.deepEqual(JSON.parse(dead.text), expected503);
+      assert.ok(!dead.text.includes("Disk") && !dead.text.includes(String(GROUP)));
+      assert.equal((await hub.api("POST", "/admin/jobs/replay", { app: "_hub" }, ADMIN_KEY)).body.result.replayed, 1);
+      await hub.drain();
+      assert.deepEqual(await health(hub), { status: 200, text: '{"ok":true}' }, "the replayed alert was sent");
+
+      telegram.failNext("sendMessage", { error_code: 400, description: "Bad Request: message thread not found" });
+      assert.deepEqual(await hub.api("POST", "/v1/alerts", { text: "Nightly backup failed", key: "backup" }), { status: 200, body: { ok: true, result: { sent: true } } });
+      await hub.drain();
+      const refused = await health(hub);
+      assert.equal(refused.status, 503, "refused by the alert chat");
+      assert.deepEqual(JSON.parse(refused.text), expected503);
+      offset += 24 * 3600_000 - 1000;
+      assert.equal((await health(hub)).status, 503, "still within 24 hours");
+      offset += 1000;
+      assert.deepEqual(await health(hub), { status: 200, text: '{"ok":true}' });
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("answers 200 again as soon as a later message reaches the alert chat", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: GROUP, threadId: 6 } }));
+    const THREAD_NOT_FOUND = { error_code: 400, description: "Bad Request: message thread not found" };
+    try {
+      telegram.failNext("sendMessage", THREAD_NOT_FOUND, THREAD_NOT_FOUND);
+      await hub.api("POST", "/v1/alerts", { text: "Nightly backup failed", key: "backup" });
+      await hub.drain();
+      assert.equal((await health(hub)).status, 503, "refused by the alert chat");
+      await hub.api("POST", "/v1/alerts", { text: "Disk almost full", key: "disk" });
+      await hub.drain();
+      const stillFailing = await health(hub);
+      assert.equal(stillFailing.status, 503, "an alert chat that keeps refusing stays at 503");
+      assert.match(JSON.parse(stillFailing.text).description, /^2 message\(s\) to the alert chat failed/);
+
+      await hub.api("POST", "/v1/alerts", { text: "Certificate expires in 7 days", key: "cert" });
+      await hub.drain();
+      assert.equal(telegram.callsTo("sendMessage").length, 3);
+      assert.deepEqual(await health(hub), { status: 200, text: '{"ok":true}' }, "the third alert was delivered");
     } finally {
       await hub.close();
       await telegram.close();

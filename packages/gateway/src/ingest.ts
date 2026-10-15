@@ -1,5 +1,5 @@
 import type { TgUpdate } from "@adilnouiri/telegram-hub-sdk";
-import type { HubContext } from "./context.ts";
+import { raiseAlert, type HubContext } from "./context.ts";
 import { buildEvent } from "./events.ts";
 import { botThread, groupChatId, linkGroup, trackMembership } from "./groups.ts";
 import { answerCallback, handlePromptPress, handlePromptReply, UI_TEXT, type Effect } from "./prompts.ts";
@@ -93,6 +93,7 @@ export function ingest(ctx: HubContext, botName: string, update: TgUpdate): Effe
     });
     bot.lastError = { at: now, message: `update ${update.update_id}: ${(error as Error).message}` };
     ctx.log.error("update dropped after a processing error", { bot: botName, update: update.update_id, error });
+    raiseAlert(ctx, `ingest:${botName}`, `bot ${botName}: update ${update.update_id} was dropped after a processing error: ${(error as Error).message}`);
     effects = callback ? [answerCallback(ctx, botName, callback.id, UI_TEXT.unavailable)] : [];
   }
   ctx.kickQueue();
