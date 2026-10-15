@@ -2,11 +2,16 @@
 import { ConfigError, loadConfig, parseConfig } from "./config.ts";
 import { createHub } from "./hub.ts";
 import { createLogger, type LogLevel } from "./log.ts";
-import { startErrorReporting } from "./sentry.ts";
+import { startErrorReporting, type ErrorReporter } from "./sentry.ts";
 
 const env = process.env;
+let errors: ErrorReporter | undefined;
 const log = createLogger((env.HUB_LOG_LEVEL as LogLevel | undefined) ?? "info", undefined, (message, fields) => errors?.capture(message, fields));
-const errors = await startErrorReporting(env, log.scrub);
+try {
+  errors = await startErrorReporting(env, log.scrub);
+} catch (error) {
+  log.error("error reporting failed to start; the hub keeps running without Sentry", { error });
+}
 
 function parseInline(text: string) {
   let raw: unknown;
