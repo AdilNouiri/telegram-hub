@@ -7,7 +7,7 @@ import { gunzipSync } from "node:zlib";
 import * as Sentry from "@sentry/node";
 import { createLogger } from "../src/log.ts";
 import { startErrorReporting } from "../src/sentry.ts";
-import { BOT_TOKEN, SIGNING_SECRET } from "./helpers.ts";
+import { BOT_TOKEN, baseConfig, ENV, SIGNING_SECRET, startFakeTelegram } from "./helpers.ts";
 
 /** A local stand-in for Sentry's ingest endpoint: records every envelope it receives. */
 async function fakeSentry(): Promise<{ dsn: string; envelopes: string[]; server: Server }> {
@@ -83,6 +83,48 @@ describe("error reporting", () => {
       assert.ok(sentry.envelopes.join("\n").includes("rejected and never handled"));
     } finally {
       sentry.server.close();
+    }
+  });
+
+  it("keeps the hub running without Sentry, after one error line without the DSN, when the SDK cannot be loaded", async () => {
+    const telegram = await startFakeTelegram();
+    const dsnKey = "dsnpublickeyfortests";
+    // The resolve hook stands in for an image whose node_modules has no @sentry/node.
+    const main = new URL("../src/main.ts", import.meta.url).href;
+    const script = `import { registerHooks } from "node:module";
+      registerHooks({ resolve: (specifier, context, next) => next(specifier === "@sentry/node" ? "@sentry/node-not-installed" : specifier, context) });
+      await import(${JSON.stringify(main)});`;
+    const child = spawn(process.execPath, ["--conditions=source", "--input-type=module", "--eval", script], {
+      env: {
+        ...ENV,
+        HUB_CONFIG_JSON: JSON.stringify(baseConfig("http://127.0.0.1:9")),
+        HUB_TELEGRAM_API_URL: telegram.url,
+        HUB_DB_PATH: ":memory:",
+        HUB_HOST: "127.0.0.1",
+        HUB_PORT: "0",
+        SENTRY_DSN: `http://${dsnKey}@127.0.0.1:9/1`,
+      },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+    try {
+      const ready = await Promise.race([
+        new Promise<boolean>((resolve) => child.stdout.on("data", () => stdout.includes('"msg":"bot ready"') && resolve(true))),
+        exited.then(() => false),
+      ]);
+      assert.ok(ready, `the hub stopped at startup:\n${stdout}${stderr}`);
+      const errorLines = stdout.split("\n").filter((line) => line.includes('"level":"error"'));
+      assert.equal(errorLines.length, 1, stdout);
+      assert.match(errorLines[0]!, /Sentry/);
+      assert.ok(!stdout.includes(dsnKey) && !stderr.includes(dsnKey), `${stdout}${stderr}`);
+      child.kill("SIGTERM");
+      assert.equal(await exited, 0);
+    } finally {
+      child.kill();
+      await telegram.close();
     }
   });
 });
