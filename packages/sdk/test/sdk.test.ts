@@ -65,7 +65,47 @@ describe("signature", () => {
     const headers = new Headers(signedHeaders());
     assert.equal(verifyAndParse({ signingSecret: SECRET }, headers, new TextEncoder().encode(body)).id, "ops:1");
   });
+
+  it("finds a record's headers whatever the case of their names, and reads a name given in two cases as a repeated header", () => {
+    const { "x-hub-timestamp": timestamp, "x-hub-signature": signature } = signedHeaders();
+    const wrong = `v1=${"0".repeat(64)}`;
+    assert.equal(verifyAndParse({ signingSecret: SECRET }, { "X-Hub-Timestamp": timestamp, "X-Hub-Signature": signature }, body).id, "ops:1");
+    assert.equal(verifyAndParse({ signingSecret: SECRET }, { "x-hub-timestamp": timestamp, "X-Hub-Signature": signature, "x-hub-signature": wrong }, body).id, "ops:1");
+    assert.throws(() => verifyAndParse({ signingSecret: SECRET }, { "x-hub-timestamp": timestamp, "X-Hub-Signature": wrong, "x-hub-signature": signature }, body), HubSignatureError);
+  });
 });
+
+const BODY_LIMIT = 1024 * 1024;
+const STREAM_CHUNK = 64 * 1024;
+
+/**
+ * A body of `total` bytes that counts what its reader pulled. With a high-water mark of 0 the
+ * stream produces a chunk only when a read asks for one, so `pulled` is what the reader read.
+ */
+function countingStream(total: number): { body: ReadableStream<Uint8Array>; pulled: number; cancelled: boolean } {
+  const stream = {
+    pulled: 0,
+    cancelled: false,
+    body: new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (stream.pulled >= total) return controller.close();
+          stream.pulled += STREAM_CHUNK;
+          controller.enqueue(new Uint8Array(STREAM_CHUNK));
+        },
+        cancel() {
+          stream.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    ),
+  };
+  return stream;
+}
+
+function streamedRequest(headers: Record<string, string>, stream: ReadableStream<Uint8Array>): Request {
+  return new Request("http://app.test/hook", { method: "POST", headers, body: stream, duplex: "half" });
+}
 
 describe("receiver adapters", () => {
   it("node handler: 200 on a valid event, 401 on a bad signature, 500 when the handler throws", async () => {
@@ -104,6 +144,31 @@ describe("receiver adapters", () => {
     const bad = await handle(new Request("http://app.test/hook", { method: "POST", headers: signedHeaders(), body: `${body} ` }));
     assert.equal(bad.status, 401);
     assert.equal(received.length, 1);
+  });
+
+  it("fetch handler: reads a body of exactly 1 MB, and stops reading a longer stream past 1 MB, cancels it and answers 400", async () => {
+    const received: HubEvent[] = [];
+    const handle = fetchHandler({ signingSecret: SECRET }, (incoming) => void received.push(incoming));
+    const padded = body.padEnd(BODY_LIMIT);
+    const headers = { ...signedHeaders(padded), "content-length": String(BODY_LIMIT) };
+    const exact = await handle(new Request("http://app.test/hook", { method: "POST", headers, body: padded }));
+    assert.equal(exact.status, 200);
+    assert.equal(received.length, 1);
+
+    const stream = countingStream(16 * BODY_LIMIT);
+    const tooLarge = await handle(streamedRequest(signedHeaders(), stream.body));
+    assert.equal(tooLarge.status, 400);
+    assert.ok(stream.pulled <= BODY_LIMIT + STREAM_CHUNK, `pulled ${stream.pulled} bytes of a body of ${16 * BODY_LIMIT}`);
+    assert.equal(stream.cancelled, true);
+    assert.equal(received.length, 1);
+  });
+
+  it("fetch handler: refuses a declared content-length above 1 MB with 400 without reading the body", async () => {
+    const handle = fetchHandler({ signingSecret: SECRET }, () => assert.fail("onEvent ran"));
+    const stream = countingStream(16 * BODY_LIMIT);
+    const response = await handle(streamedRequest({ ...signedHeaders(), "content-length": String(BODY_LIMIT + 1) }, stream.body));
+    assert.equal(response.status, 400);
+    assert.equal(stream.pulled, 0);
   });
 });
 
