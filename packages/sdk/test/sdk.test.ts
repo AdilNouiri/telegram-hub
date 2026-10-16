@@ -65,6 +65,14 @@ describe("signature", () => {
     const headers = new Headers(signedHeaders());
     assert.equal(verifyAndParse({ signingSecret: SECRET }, headers, new TextEncoder().encode(body)).id, "ops:1");
   });
+
+  it("finds a record's headers whatever the case of their names, and reads a name given in two cases as a repeated header", () => {
+    const { "x-hub-timestamp": timestamp, "x-hub-signature": signature } = signedHeaders();
+    const wrong = `v1=${"0".repeat(64)}`;
+    assert.equal(verifyAndParse({ signingSecret: SECRET }, { "X-Hub-Timestamp": timestamp, "X-Hub-Signature": signature }, body).id, "ops:1");
+    assert.equal(verifyAndParse({ signingSecret: SECRET }, { "x-hub-timestamp": timestamp, "X-Hub-Signature": signature, "x-hub-signature": wrong }, body).id, "ops:1");
+    assert.throws(() => verifyAndParse({ signingSecret: SECRET }, { "x-hub-timestamp": timestamp, "X-Hub-Signature": wrong, "x-hub-signature": signature }, body), HubSignatureError);
+  });
 });
 
 describe("receiver adapters", () => {

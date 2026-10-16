@@ -19,11 +19,14 @@ export class HubEventParseError extends Error {
   override readonly name = "HubEventParseError";
 }
 
+// A record's names are matched without regard to case, as some platforms keep the sender's case.
+// A name present in two cases is a repeated header: like a list, its first value is used.
 function header(headers: HeadersLike, name: string): string | undefined {
   if (typeof (headers as Headers).get === "function") return (headers as Headers).get(name) ?? undefined;
   const record = headers as Record<string, string | string[] | undefined>;
-  const value = record[name] ?? record[name.toLowerCase()];
-  return Array.isArray(value) ? value[0] : value;
+  return Object.keys(record)
+    .filter((key) => key.toLowerCase() === name)
+    .flatMap((key) => record[key] ?? [])[0];
 }
 
 /**
