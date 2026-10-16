@@ -116,13 +116,33 @@ export function nodeHandler(options: ReceiverOptions, onEvent: EventHandler) {
 /** Express-style adapter; identical to nodeHandler, named for readability at the mount site. */
 export const expressHandler = nodeHandler;
 
+// The delivery address is public and the signature is checked only after the body is read, so the
+// reading stops at the limit instead of holding whatever a sender streams.
+async function readFetchBody(request: Request): Promise<Uint8Array> {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) throw new HubEventParseError("body too large");
+  if (request.body === null) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new HubEventParseError("body too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Handler for fetch-style runtimes and frameworks: `(request: Request) => Promise<Response>`. */
 export function fetchHandler(options: ReceiverOptions, onEvent: EventHandler) {
   return async (request: Request): Promise<Response> => {
     let status = 200;
     try {
-      const body = new Uint8Array(await request.arrayBuffer());
-      if (body.byteLength > MAX_BODY_BYTES) throw new HubEventParseError("body too large");
+      const body = await readFetchBody(request);
       await onEvent(verifyAndParse(options, request.headers, body));
     } catch (error) {
       status = statusFor(error);
