@@ -36,8 +36,7 @@ try {
   const port = Number(env.HUB_PORT ?? env.PORT ?? 8080);
   await hub.listen(port, env.HUB_HOST ?? "0.0.0.0");
   log.info("telegram-hub listening", { port, bots: [...config.bots.keys()], apps: [...config.apps.keys()] });
-  await hub.start();
-
+  // Installed before hub.start(): a signal that arrives while the bots start must stop the hub, not kill the process.
   let stopping = false;
   const shutdown = (signal: string) => {
     if (stopping) return;
@@ -54,6 +53,8 @@ try {
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
+
+  await hub.start();
 } catch (error) {
   if (error instanceof ConfigError) log.error(error.message);
   else log.error("startup failed", { error });
