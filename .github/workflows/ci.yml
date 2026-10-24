@@ -2,21 +2,24 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths-ignore: ['**/*.md', 'spec/**', 'docs/**']
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   check:
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'ci') && (github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'ci')) && !(github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'ci')))
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-check
+      cancel-in-progress: true
     uses: AdilNouiri/.github/.github/workflows/node-check.yml@main
 
   # tools/group-admin has its own lockfile so that the root install never pulls its MTProto library.
   group-admin:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || ((github.event.action != 'labeled' || github.event.label.name == 'ci') && (github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'ci')) && !(github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'ci')))
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-group-admin
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
