@@ -203,8 +203,9 @@ npm run check   # typecheck + build + tests (node:test): the only gate, fails on
 npm run dev     # runs the hub from the sources (HUB_CONFIG, tokens… in the environment)
 ```
 
-The same `npm run check` runs on GitHub Actions on every push to `main` and on every pull
-request: `.github/workflows/ci.yml` calls the shared `node-check.yml` workflow of the
+The same `npm run check` runs on GitHub Actions once per pull request that is ready for
+review (drafts run nothing, and documentation-only changes are skipped):
+`.github/workflows/ci.yml` calls the shared `node-check.yml` workflow of the
 `AdilNouiri/.github` repository.
 
 Layout:
