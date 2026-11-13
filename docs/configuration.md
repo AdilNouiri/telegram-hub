@@ -417,4 +417,4 @@ next webhook check, within 5 minutes: it sets the webhook again and raises an al
 on the local hub's `getUpdates` fails with `409 Conflict`. For local work, create a separate test
 bot in @BotFather and give the local hub that bot's token.
 
-Node 24 reads a `.env` file without any dependency: `node --env-file=.env packages/gateway/dist/main.js`.
+Node 26 reads a `.env` file without any dependency: `node --env-file=.env packages/gateway/dist/main.js`.
