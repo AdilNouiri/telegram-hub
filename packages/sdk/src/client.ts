@@ -128,7 +128,7 @@ function uploadForm(params: Record<string, unknown>, field: string, file: Upload
     if (value === undefined) continue;
     form.append(key, typeof value === "string" ? value : JSON.stringify(value));
   }
-  form.append(field, file.data instanceof Blob ? file.data : new Blob([file.data]), file.filename);
+  form.append(field, file.data instanceof Blob ? file.data : new Blob([file.data as Uint8Array<ArrayBuffer>]), file.filename);
   return form;
 }
 

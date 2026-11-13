@@ -658,7 +658,7 @@ export class TelegramEventsController {
 ```
 
 The SDK is an ESM module without top-level `await`: a Nest project compiled to CommonJS
-loads it with `require()` on Node 24 (the repository's `packaging` test checks this). On the TypeScript side,
+loads it with `require()` on Node 26 (the repository's `packaging` test checks this). On the TypeScript side,
 use `"module": "nodenext"` so that importing an ESM package from CommonJS is accepted.
 
 ## HTTP API

@@ -32,7 +32,7 @@ Run the tool with either of these two forms; below, `tg-group-admin <command>` m
 
 ```bash
 npm run --prefix tools/group-admin tg-group-admin -- <command>
-node tools/group-admin/src/main.ts <command>     # Node 24 runs the TypeScript source directly
+node tools/group-admin/src/main.ts <command>     # Node 26 runs the TypeScript source directly
 ```
 
 ## Credentials and login

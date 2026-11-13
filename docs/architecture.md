@@ -18,8 +18,8 @@ Three npm workspaces packages, ESM, strict TypeScript:
 - `packages/sdk`: client and receiver for the apps, **no dependencies**; it also carries the
   protocol (event types, signature) that the gateway imports: a single definition.
 - `packages/gateway`: the service. Runtime dependencies: the SDK, and `@sentry/node`, which is
-  loaded only when `SENTRY_DSN` is set. Node 24 provides `node:http`, `node:sqlite` (usable
-  without any flag on Node 24: verified by running it), `node:crypto`, `fetch`.
+  loaded only when `SENTRY_DSN` is set. Node 26 provides `node:http`, `node:sqlite` (usable
+  without any flag on Node 26: verified by running it), `node:crypto`, `fetch`.
 - `packages/cli`: `tg-hub`.
 
 The only development dependencies are `typescript` and `@types/node`. The tests use
