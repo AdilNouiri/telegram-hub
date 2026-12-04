@@ -3,6 +3,7 @@
   "bots": {
     "ops": {
       "tokenEnv": "OPS_BOT_TOKEN",
+      "topicIcon": "💡",
       "access": { "chats": [111111111, -1001234567890] },
       "roles": { "admin": [111111111] },
       "routes": [

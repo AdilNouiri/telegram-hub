@@ -32,6 +32,8 @@ export interface BotConfig {
   /** Derived per bot from HUB_WEBHOOK_SECRET; empty in polling mode. */
   webhookSecret: string;
   access?: Access;
+  /** One emoji of Telegram's free topic icon set, put on the forum topics the hub creates for the bot. */
+  topicIcon?: string;
   roles: Record<string, number[]>;
   routes: Route[];
 }
@@ -304,7 +306,7 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
         check.fail(path, "must be an object");
         continue;
       }
-      check.allowedKeys(path, value, ["tokenEnv", "transport", "access", "roles", "routes"]);
+      check.allowedKeys(path, value, ["tokenEnv", "transport", "access", "roles", "routes", "topicIcon"]);
       const tokenEnv = check.string(`${path}.tokenEnv`, value.tokenEnv, /^[A-Z][A-Z0-9_]*$/);
       const token = tokenEnv ? env[tokenEnv] : undefined;
       if (tokenEnv && !token) missingEnv.push(tokenEnv);
@@ -328,8 +330,10 @@ export function parseConfig(raw: unknown, env: Env): HubConfig {
           if (parsed) routes.push(parsed);
         });
       const access = parseAccess(check, `${path}.access`, value.access);
+      const topicIcon = value.topicIcon === undefined ? undefined : check.string(`${path}.topicIcon`, value.topicIcon, /^.{1,16}$/su);
       const bot: BotConfig = { name, tokenEnv: tokenEnv ?? "", token: token ?? "", transport, webhookSecret: "", roles, routes };
       if (access) bot.access = access;
+      if (topicIcon) bot.topicIcon = topicIcon;
       bots.set(name, bot);
     }
   }

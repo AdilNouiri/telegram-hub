@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createTelegramHub, type HubApiError, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { Store } from "../src/store.ts";
@@ -594,5 +594,61 @@ describe("tg-hub groups add-topic, for a bot already in the group", () => {
 
     assert.equal((await addTopic("refused")).status, 200);
     assert.equal(topicCalls().length, 2);
+  });
+});
+
+describe("the icon of a topic the hub creates", () => {
+  const ICON_FORUM = -1041;
+  let telegram: FakeTelegram;
+  let app: FakeApp;
+  let hub: TestHub | undefined;
+
+  before(async () => {
+    telegram = await startFakeTelegram();
+    app = await startFakeApp();
+  });
+  after(async () => {
+    await app.close();
+    await telegram.close();
+  });
+  beforeEach(() => {
+    telegram.calls.length = 0;
+  });
+  afterEach(async () => {
+    await hub?.close();
+    hub = undefined;
+  });
+
+  async function addTopic(topicIcon: string | undefined) {
+    const config = baseConfig(app.url, { groups: { icon: { chatId: ICON_FORUM, bots: ["ops"] } } });
+    if (topicIcon !== undefined) (config.bots.ops as Record<string, unknown>).topicIcon = topicIcon;
+    hub = await startHub(telegram, config);
+    const response = await hub.api("POST", "/admin/bots/ops/groups/icon/topic", {}, ADMIN_KEY);
+    assert.equal(response.status, 200);
+    return telegram.callsTo("createForumTopic").map((call) => call.params);
+  }
+
+  it("is passed to createForumTopic when the setting matches a sticker, with or without the variation selector", async () => {
+    assert.deepEqual(await addTopic("\u{1F4A1}"), [{ chat_id: ICON_FORUM, name: "Hub test", icon_custom_emoji_id: "icon-bulb" }]);
+    await hub?.close();
+    telegram.calls.length = 0;
+    assert.deepEqual(await addTopic("❗"), [{ chat_id: ICON_FORUM, name: "Hub test", icon_custom_emoji_id: "icon-bang" }]);
+    assert.equal(telegram.callsTo("getForumTopicIconStickers").length, 1);
+  });
+
+  it("creates the topic without an icon, and says so, when no sticker matches", async () => {
+    assert.deepEqual(await addTopic("\u{1F916}"), [{ chat_id: ICON_FORUM, name: "Hub test" }]);
+    assert.ok(hub?.logs.some((line) => line.includes('"level":"warn"') && line.includes("topic icon not found")));
+  });
+
+  it("creates the topic without an icon when the sticker list cannot be fetched", async () => {
+    telegram.failNext("getForumTopicIconStickers", { error_code: 500, description: "Internal Server Error" });
+    assert.deepEqual(await addTopic("\u{1F4A1}"), [{ chat_id: ICON_FORUM, name: "Hub test" }]);
+    assert.ok(hub?.logs.some((line) => line.includes("topic icon not found")));
+  });
+
+  it("makes no extra call for a bot without topicIcon", async () => {
+    assert.deepEqual(await addTopic(undefined), [{ chat_id: ICON_FORUM, name: "Hub test" }]);
+    assert.equal(telegram.callsTo("getForumTopicIconStickers").length, 0);
   });
 });

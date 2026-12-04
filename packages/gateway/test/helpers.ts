@@ -103,6 +103,14 @@ export async function startFakeTelegram() {
         return reply({ ok: true, result: { file_id: params.file_id, file_unique_id: "u1", file_size: 11, file_path: "documents/file_1.bin" } });
       case "sendMediaGroup":
         return reply({ ok: true, result: [message(), message()] });
+      case "getForumTopicIconStickers":
+        return reply({
+          ok: true,
+          result: [
+            { emoji: "\u{1F4A1}", custom_emoji_id: "icon-bulb" },
+            { emoji: "❗️", custom_emoji_id: "icon-bang" },
+          ],
+        });
       case "createForumTopic":
         // A topic's id is the id of the service message that creates it.
         return reply({ ok: true, result: { message_thread_id: nextMessageId++, name: params.name, icon_color: 7322096 } });

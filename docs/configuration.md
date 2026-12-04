@@ -36,6 +36,7 @@ check only the structure, without the environment variables).
     "<bot>": {                              // [a-z0-9_-], 32 characters max; appears in URLs
       "tokenEnv": "OPS_BOT_TOKEN",          // variable that holds the BotFather token
       "transport": "polling",               // optional, overrides the default for this bot
+      "topicIcon": "💡",                    // optional: one emoji of Telegram's free topic icons, for the topics the hub creates for the bot
       "access": {                           // optional: who can talk to the bot
         "chats": [111, -1001234567890],     //   allowed chats (private chat = the user's id)
         "users": [222],                     //   allowed users…
@@ -267,6 +268,11 @@ administrator with the `manage_topics` right, and the bot has no topic there yet
 the topic with the bot's own token (`createForumTopic`). It names the topic after the bot (its
 Telegram name, `first_name` in `getMe`) and keeps the topic's id in its database. The bots of a
 group are the ones its `bots` lists and the ones `tg-hub groups add-link` linked to it.
+
+A bot with `topicIcon` (one emoji of Telegram's free topic icon set, such as `💡`, `🤖` or `🎬`)
+gets that icon on the topics the hub creates for it. If the emoji is not in the set, or Telegram
+cannot list the icons, the hub logs a warning (`topic icon not found`) and creates the topic
+without an icon.
 
 - **When**: when the add-link `/start` links the group to its chat, and when Telegram reports a
   change of the bot's own membership in the group's chat (`my_chat_member`): the bot is added,
