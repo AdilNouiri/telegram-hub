@@ -114,6 +114,16 @@ describe("config", () => {
     assert.ok(found.some((p) => p.startsWith("groups.c.threads: must be an object")));
   });
 
+  it("keeps a bot's topicIcon and refuses a wrong one", () => {
+    const raw = baseConfig("http://app.test");
+    (raw.bots.ops as Record<string, unknown>).topicIcon = "\u{1F4A1}";
+    assert.equal(parseConfig(raw, ENV).bots.get("ops")?.topicIcon, "\u{1F4A1}");
+    for (const bad of [5, "", "x".repeat(17)]) {
+      (raw.bots.ops as Record<string, unknown>).topicIcon = bad;
+      assert.ok(problems(raw).some((p) => p.startsWith("bots.ops.topicIcon:")), String(bad));
+    }
+  });
+
   it("refuses a route to an undeclared group", () => {
     const raw = baseConfig("http://app.test", { groups: { client: {} } });
     raw.bots.ops.routes = [{ group: ["client", "ghost"], app: "ops" }] as never;

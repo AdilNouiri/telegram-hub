@@ -120,6 +120,36 @@ function claimTopic(ctx: HubContext, botName: string, group: GroupConfig, chat: 
   ];
 }
 
+interface IconSticker {
+  emoji?: string;
+  custom_emoji_id?: string;
+}
+
+const iconStickers = new WeakMap<HubContext, Promise<IconSticker[]>>();
+
+function bareEmoji(emoji: string): string {
+  return emoji.replaceAll("\uFE0F", "");
+}
+
+/** The custom emoji id of the topic icon `icon`, or undefined (logged) when it cannot be found: an icon never stops a topic. */
+async function topicIconId(ctx: HubContext, botName: string, icon: string): Promise<string | undefined> {
+  try {
+    let stickers = iconStickers.get(ctx);
+    if (!stickers) {
+      stickers = callTelegram<IconSticker[]>(ctx, botName, "getForumTopicIconStickers", {});
+      iconStickers.set(ctx, stickers);
+      stickers.catch(() => iconStickers.delete(ctx));
+    }
+    const wanted = bareEmoji(icon);
+    const match = (await stickers).find((sticker) => sticker.emoji !== undefined && bareEmoji(sticker.emoji) === wanted);
+    if (match?.custom_emoji_id) return match.custom_emoji_id;
+  } catch (error) {
+    ctx.log.warn("topic icon lookup failed", { bot: botName, reason: (error as Error).message });
+  }
+  ctx.log.warn("topic icon not found", { bot: botName, icon });
+  return undefined;
+}
+
 /**
  * Creates the bot's forum topic, named after the bot unless `name` is given, and records the outcome of the
  * attempt `claimGroupTopic` started (createForumTopic: https://core.telegram.org/bots/api#createforumtopic).
@@ -128,7 +158,14 @@ async function createTopic(ctx: HubContext, botName: string, groupKey: string, c
   try {
     const bot = ctx.bots.get(botName)!;
     const topicName = name ?? (bot.firstName ??= (await callTelegram<{ first_name: string }>(ctx, botName, "getMe", {})).first_name);
-    const topic = await callTelegram<{ message_thread_id: number }>(ctx, botName, "createForumTopic", { chat_id: chatId, name: topicName }, { retryFloodWait: true });
+    const iconId = bot.config.topicIcon ? await topicIconId(ctx, botName, bot.config.topicIcon) : undefined;
+    const topic = await callTelegram<{ message_thread_id: number }>(
+      ctx,
+      botName,
+      "createForumTopic",
+      { chat_id: chatId, name: topicName, ...(iconId ? { icon_custom_emoji_id: iconId } : {}) },
+      { retryFloodWait: true },
+    );
     ctx.store.finishGroupTopic(groupKey, botName, chatId, { thread: topic.message_thread_id }, ctx.now());
     ctx.log.info("forum topic created", { bot: botName, group: groupKey, chat: chatId, thread: topic.message_thread_id });
     return topic.message_thread_id;
