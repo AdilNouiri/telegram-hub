@@ -15,6 +15,6 @@
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
-    "teleproto": "1.234.0"
+    "teleproto": "1.236.0"
   }
 }
