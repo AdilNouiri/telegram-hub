@@ -139,6 +139,43 @@ a few MB, since the history is purged after `retentionDays`.
 Apps on Railway talk to the hub through its public domain (or Railway's private network if the
 hub is in the same project); they can have as many replicas as needed.
 
+## Delivering to a tailnet address
+
+An app that only listens on a Tailscale tailnet (through Tailscale Serve, for example
+`https://mac.example-tailnet.ts.net:8443/...`) can still receive events: set `TS_AUTHKEY` and the
+image joins the tailnet before it starts the hub. Without `TS_AUTHKEY` nothing changes.
+
+How it works (`hub-start.sh`): `tailscaled` runs in userspace mode (no TUN device and no
+extra privilege, so it works on Railway), as an ephemeral node with its state in memory, and
+opens an HTTP proxy on `127.0.0.1:1055`. The hub's `fetch` goes through that proxy
+(`NODE_USE_ENV_PROXY`, Node 24 or later), except for the hosts in `NO_PROXY`: by default the
+Bot API, Railway's private and public domains and Sentry, which keep a direct path. TLS stays
+end to end: the proxy only tunnels the connection to the app's Serve certificate.
+References: https://tailscale.com/kb/1112/userspace-networking and
+https://nodejs.org/api/cli.html#node_use_env_proxy1.
+
+1. In the tailnet policy, declare a tag for the hub and allow it to reach only the app's Serve
+   port, for example:
+
+   ```json
+   "tagOwners": { "tag:telegram-hub": ["autogroup:admin"] },
+   "grants": [{ "src": ["tag:telegram-hub"], "dst": ["mac"], "ip": ["tcp:8443"] }]
+   ```
+
+   with `mac` a host alias of the app's device. If the policy still has an allow-all rule,
+   narrow it so that its `src` no longer covers `tag:telegram-hub`.
+2. Create an OAuth client (Settings, OAuth clients) with the `auth_keys` write scope and the
+   tag `tag:telegram-hub`. Its secret does not expire, unlike an auth key (90 days at most).
+3. Railway variables: `TS_AUTHKEY=<client secret>?ephemeral=true&preauthorized=true`. Optional:
+   `TS_HOSTNAME` (default `telegram-hub`), `TS_TAGS` (default `tag:telegram-hub`),
+   `TS_PROXY_PORT` (default 1055), `NO_PROXY` (replaces the default list).
+4. Set the app's `deliveryUrl` to its tailnet address and redeploy. The hub's log shows
+   `tailscale up failed` if the tailnet refused the key; deliveries to that app then fail and
+   are retried, while every other app and bot keep working.
+
+Each deploy joins as a new ephemeral node; the previous one is removed by Tailscale once
+offline.
+
 ## The SDK package
 
 The SDK is the private npm package `@adilnouiri/telegram-hub-sdk`, published on GitHub Packages

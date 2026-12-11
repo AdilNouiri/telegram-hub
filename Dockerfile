@@ -4,6 +4,8 @@ WORKDIR /app
 COPY . .
 RUN npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev --no-audit --no-fund
 
+FROM tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c AS tailscale
+
 FROM node:26-slim
 ENV NODE_ENV=production \
     HUB_DB_PATH=/data/hub.sqlite \
@@ -18,10 +20,13 @@ COPY --from=build /app/packages/gateway/package.json ./packages/gateway/package.
 COPY --from=build /app/packages/gateway/dist ./packages/gateway/dist
 COPY --from=build /app/packages/cli/package.json ./packages/cli/package.json
 COPY --from=build /app/packages/cli/dist ./packages/cli/dist
+COPY --from=build /app/hub-start.sh ./hub-start.sh
+# Used only when TS_AUTHKEY is set, to deliver events to tailnet addresses.
+COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
 RUN mkdir -p /data /config && chown node:node /data
 USER node
 # No VOLUME instruction: Railway refuses to build a Dockerfile that declares one. Mount /data
 # at run time instead (docker run -v, or a Railway volume).
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.HUB_PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-CMD ["node", "packages/gateway/dist/main.js"]
+CMD ["/app/hub-start.sh"]
