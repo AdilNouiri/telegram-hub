@@ -23,6 +23,9 @@ COPY --from=build /app/packages/cli/dist ./packages/cli/dist
 COPY --from=build /app/hub-start.sh ./hub-start.sh
 # Used only when TS_AUTHKEY is set, to deliver events to tailnet addresses.
 COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/bin/tailscale /usr/local/bin/
+# node:*-slim has no CA bundle: Node carries its own roots, Go's tailscale CLI does not (it fails
+# to verify api.tailscale.com when it exchanges the OAuth secret for an auth key).
+COPY --from=tailscale /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN mkdir -p /data /config && chown node:node /data
 USER node
 # No VOLUME instruction: Railway refuses to build a Dockerfile that declares one. Mount /data
