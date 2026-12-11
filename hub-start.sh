@@ -8,8 +8,7 @@ if [ -n "${TS_AUTHKEY:-}" ]; then
   mkdir -p "$dir"
   # The key goes to `tailscale up` through a file removed right after, never through an
   # environment or a command line that tailscaled or the hub would keep.
-  umask 077
-  printf '%s' "$TS_AUTHKEY" > "$dir/authkey"
+  (umask 077 && printf '%s' "$TS_AUTHKEY" > "$dir/authkey")
   unset TS_AUTHKEY
   tailscaled --tun=userspace-networking --state=mem: --statedir="$dir" --no-logs-no-support \
     --socket="$dir/tailscaled.sock" --outbound-http-proxy-listen=127.0.0.1:1055 &
