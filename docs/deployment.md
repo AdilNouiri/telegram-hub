@@ -165,16 +165,24 @@ https://nodejs.org/api/cli.html#node_use_env_proxy1.
    with `mac` a host alias of the app's device. If the policy still has an allow-all rule,
    narrow it so that its `src` no longer covers `tag:telegram-hub`.
 2. Create an OAuth client (Settings, OAuth clients) with the `auth_keys` write scope and the
-   tag `tag:telegram-hub`. Its secret does not expire, unlike an auth key (90 days at most).
-3. Railway variables: `TS_AUTHKEY=<client secret>?ephemeral=true&preauthorized=true`. Optional:
-   `TS_HOSTNAME` (default `telegram-hub`), `TS_TAGS` (default `tag:telegram-hub`),
-   `TS_PROXY_PORT` (default 1055), `NO_PROXY` (replaces the default list).
+   tag `tag:telegram-hub`. Its secret does not expire, unlike an auth key (90 days at most),
+   so no rotation date can silently cut the hub off; in exchange, a leaked secret stays valid
+   until the client is revoked: rotate it as an app's signing secret is
+   ([Rotations](#rotations)), and its scope limits it to adding tagged nodes.
+3. Railway variable: `TS_AUTHKEY=<client secret>?ephemeral=true&preauthorized=true`. The node
+   is named `telegram-hub` and tagged `tag:telegram-hub`. `NO_PROXY` replaces the default list
+   of direct hosts.
 4. Set the app's `deliveryUrl` to its tailnet address and redeploy. The hub's log shows
    `tailscale up failed` if the tailnet refused the key; deliveries to that app then fail and
-   are retried, while every other app and bot keep working.
+   are retried, while the hosts in `NO_PROXY` keep their direct path. A host outside that
+   list goes through tailscaled, so it fails too if tailscaled stops: add an app's host to
+   `NO_PROXY` when it is neither on the tailnet nor on Railway.
 
 Each deploy joins as a new ephemeral node; the previous one is removed by Tailscale once
-offline.
+offline. tailscaled's own log lines (plain text) appear in the service's logs at start; it
+sends no logs to Tailscale (`--no-logs-no-support`). The start script hands the key to
+`tailscale up` through a file it removes at once, so neither tailscaled nor the hub keeps it
+in its environment.
 
 ## The SDK package
 
