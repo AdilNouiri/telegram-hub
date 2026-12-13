@@ -20,7 +20,8 @@
     "check": "npm run typecheck && npm run build && npm test",
     "start": "node packages/gateway/dist/main.js",
     "dev": "node --conditions=source packages/gateway/src/main.ts",
-    "tg-hub": "node packages/cli/dist/main.js"
+    "tg-hub": "node packages/cli/dist/main.js",
+    "publish:sdk": "scripts/publish-sdk.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

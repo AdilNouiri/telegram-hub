@@ -220,9 +220,22 @@ expiry-watch job announces the renewal before that day.
 
 1. Raise `version` in `packages/sdk/package.json`, and the exact version that the gateway, the CLI
    and `examples/basic-app` depend on; merge.
-2. Push a tag `sdk-v<version>` on the merge commit. The "Publish SDK" workflow
-   (`.github/workflows/publish-sdk.yml`) refuses a tag that does not match the version, runs
-   `npm run check` and publishes with the workflow's `GITHUB_TOKEN`.
+2. Push a tag `sdk-v<version>` on the merge commit.
+3. Publish from the Mac, in a clean detached worktree at the tag. No workflow publishes the
+   SDK: GitHub Actions jobs do not start on this account.
+
+   ```sh
+   git worktree add --detach <path> sdk-v<version>
+   cd <path> && vault run --project claude -- npm run publish:sdk
+   git worktree remove <path>
+   ```
+
+   `scripts/publish-sdk.sh` refuses, before changing anything (exit 2), an unset
+   `TELEGRAM_HUB_GITHUB_PACKAGES_PUBLISH_TOKEN` (a classic personal access token with the
+   `write:packages` scope), a tree that is not clean, and a tag `sdk-v<version>` that is
+   missing, not at `HEAD` or not on `origin` at that commit. It then runs `npm ci` and
+   `npm run check` without the token in their environment, and publishes through a
+   temporary npm config file that names the token variable, never its value.
 
 ## Backup
 
