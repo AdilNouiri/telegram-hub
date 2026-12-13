@@ -141,7 +141,8 @@ export const MAX_CAPTION_LENGTH = 1024;
 export interface SendJobPayload {
   method: string;
   params: Record<string, unknown>;
-  upload?: { field: string; data: string; filename: string; type: string };
+  /** `data` is emptied once the file is sent, and `bytes` then keeps its size. */
+  upload?: { field: string; data: string; filename: string; type: string; bytes?: number };
   fallback?: { method: string; params: Record<string, unknown> };
 }
 

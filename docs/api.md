@@ -826,7 +826,8 @@ await hub.alert({ text: "TikTok draft ready: set this cover", image: { data: awa
   which would go to the same chat and fail the same way: `/healthz` answers 503 instead, until a
   later message reaches the alert chat or 24 hours have passed ([Administration](#administration)).
 - An uploaded image is kept in the queued job until it is sent, so a retry after a restart still
-  has it; `GET /admin/jobs?payload=true` shows its size, not its content. When Telegram refuses the
+  has it, and dropped from the job once sent; `GET /admin/jobs?payload=true` shows its size, not
+  its content. When Telegram refuses the
   image for good (an unreachable URL, a file that is not a photo), the hub sends the text alone,
   followed by Telegram's reason, so the alert still reaches the chat.
 - The answer is `{ "ok": true, "result": { "sent": true } }` when the alert was queued, or

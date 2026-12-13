@@ -170,6 +170,12 @@ export class Queue {
       recordSentMessages(this.ctx, job.bot, job.app, result);
       const messageId = (result as { message_id?: number } | null)?.message_id;
       this.ctx.store.finishJob(job.id, "done", now(), { result: messageId === undefined ? {} : { messageId } });
+      if (upload) {
+        // A sent file is never needed again: keep its size, not megabytes of base64, for the retention period.
+        const { [upload.field]: _file, ...sentParams } = params;
+        const { data, ...sentUpload } = upload;
+        this.ctx.store.setJobPayload(job.id, { method, params: sentParams, upload: { ...sentUpload, data: "", bytes: Buffer.from(data, "base64").length }, ...(fallback ? { fallback } : {}) });
+      }
       this.ctx.metrics.sendsSucceeded++;
     } catch (error) {
       if (error instanceof RateLimitedError || (error instanceof TelegramError && error.errorCode === 429)) {

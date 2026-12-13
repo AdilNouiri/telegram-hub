@@ -121,10 +121,10 @@ const JOB_STATUSES = new Set<JobStatus>(["pending", "done", "failed", "dead"]);
 
 /** A job's payload as listed: an uploaded file shows its size, not its megabytes of base64. */
 function listedPayload(payload: string): unknown {
-  const parsed = JSON.parse(payload) as { upload?: { data: string } & Record<string, unknown> };
+  const parsed = JSON.parse(payload) as { upload?: { data: string; bytes?: number } & Record<string, unknown> };
   if (!parsed.upload) return parsed;
   const { data, ...upload } = parsed.upload;
-  return { ...parsed, upload: { ...upload, bytes: Buffer.from(data, "base64").length } };
+  return { ...parsed, upload: { ...upload, bytes: upload.bytes ?? Buffer.from(data, "base64").length } };
 }
 
 async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMessage, res: ServerResponse, url: URL, parts: string[]): Promise<void> {

@@ -282,6 +282,11 @@ export class Store {
     );
   }
 
+  /** Replaces a job's payload, such as to drop an uploaded file once it is sent. */
+  setJobPayload(id: number, payload: unknown): void {
+    this.run("UPDATE jobs SET payload = ? WHERE id = ?", JSON.stringify(payload), id);
+  }
+
   /** Schedules a retry. `countAttempt` is false for Telegram flood waits, which are not failures. */
   rescheduleJob(id: number, nextAt: number, error: string, now: number, countAttempt: boolean): void {
     this.run(

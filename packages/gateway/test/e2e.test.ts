@@ -682,6 +682,8 @@ describe("app alerts", () => {
       const listed = await hub.api("GET", "/admin/jobs?status=done&app=_hub&payload=true", undefined, ADMIN_KEY);
       const upload = listed.body.result.jobs.map((job: { payload: { upload?: unknown } }) => job.payload.upload).find(Boolean);
       assert.deepEqual(upload, { field: "photo", filename: "cover.png", type: "application/octet-stream", bytes: png.length }, "the listing shows the file's size, not its content");
+      const stored = hub.hub.ctx.store.listJobs({ status: "done", app: "_hub", limit: 10 }).map((job) => JSON.parse(job.payload) as { upload?: { data: string } });
+      assert.deepEqual(stored.filter((payload) => payload.upload).map((payload) => payload.upload!.data), [""], "a sent file is dropped from its job");
     } finally {
       await hub.close();
       await telegram.close();
@@ -723,7 +725,8 @@ describe("app alerts", () => {
       assert.equal(longest.status, 200, "1024 characters with the '[ops] ' prefix");
       await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "ok", image: { data: new Uint8Array(), filename: "empty.png" } }), (error: HubApiError) => error.status === 400);
       const tooLarge = new Uint8Array(10 * 1024 * 1024 + 1);
-      await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "ok", image: { data: tooLarge, filename: "big.png" } }), (error: HubApiError) => error.status === 413);    } finally {
+      await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "ok", image: { data: tooLarge, filename: "big.png" } }), (error: HubApiError) => error.status === 413);
+    } finally {
       await hub.close();
       await telegram.close();
     }
