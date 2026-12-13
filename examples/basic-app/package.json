@@ -7,6 +7,6 @@
     "start": "node --conditions=source app.ts"
   },
   "dependencies": {
-    "@adilnouiri/telegram-hub-sdk": "0.1.1"
+    "@adilnouiri/telegram-hub-sdk": "0.2.0"
   }
 }

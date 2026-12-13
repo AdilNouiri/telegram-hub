@@ -4,9 +4,9 @@ import { FILE_METHODS, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { HUB_APP, RateLimitedError, type HubContext } from "./context.ts";
 import { addGroupTopic, createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
-import { bearerToken, HttpError, isMultipart, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
+import { bearerToken, HttpError, isMultipart, MAX_BODY_BYTES, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
-import { allowedMethod, appAlert, botStatus, broadcast, broadcastStatus, callMethod, downloadFile } from "./outbound.ts";
+import { allowedMethod, appAlert, botStatus, broadcast, broadcastStatus, callMethod, downloadFile, MAX_PHOTO_BYTES } from "./outbound.ts";
 import { closePrompt, createPrompt, getPrompt, updatePrompt } from "./prompts.ts";
 import type { JobStatus } from "./store.ts";
 import { TelegramError, TelegramNetworkError } from "./telegram.ts";
@@ -109,11 +109,23 @@ async function handleV1(ctx: HubContext, req: IncomingMessage, res: ServerRespon
   if (resource === "broadcasts" && id && method === "GET" && !action) {
     return sendJson(res, 200, { ok: true, result: broadcastStatus(ctx, app.name, id) });
   }
-  if (resource === "alerts" && !id && method === "POST") return sendJson(res, 200, { ok: true, result: appAlert(ctx, app.name, await readJsonObject(req)) });
+  if (resource === "alerts" && !id && method === "POST") {
+    // The form's text fields and headers come on top of the photo itself.
+    const body = isMultipart(req) ? await readFormFields(req, MAX_PHOTO_BYTES + MAX_BODY_BYTES) : await readJsonObject(req);
+    return sendJson(res, 200, { ok: true, result: await appAlert(ctx, app.name, body) });
+  }
   throw new HttpError(404, "not found");
 }
 
 const JOB_STATUSES = new Set<JobStatus>(["pending", "done", "failed", "dead"]);
+
+/** A job's payload as listed: an uploaded file shows its size, not its megabytes of base64. */
+function listedPayload(payload: string): unknown {
+  const parsed = JSON.parse(payload) as { upload?: { data: string } & Record<string, unknown> };
+  if (!parsed.upload) return parsed;
+  const { data, ...upload } = parsed.upload;
+  return { ...parsed, upload: { ...upload, bytes: Buffer.from(data, "base64").length } };
+}
 
 async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMessage, res: ServerResponse, url: URL, parts: string[]): Promise<void> {
   authenticateAdmin(ctx, req);
@@ -151,7 +163,7 @@ async function handleAdmin(ctx: HubContext, admin: AdminActions, req: IncomingMe
       lastError: job.last_error,
       nextAt: new Date(job.next_at).toISOString(),
       createdAt: new Date(job.created_at).toISOString(),
-      ...(withPayload ? { payload: JSON.parse(job.payload) } : {}),
+      ...(withPayload ? { payload: listedPayload(job.payload) } : {}),
     }));
     return sendJson(res, 200, { ok: true, result: { counts: ctx.store.jobCounts(), jobs } });
   }

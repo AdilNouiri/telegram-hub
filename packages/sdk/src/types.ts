@@ -311,8 +311,19 @@ export interface BotStatus {
 export interface AlertRequest {
   /** 1 to 3500 characters once leading and trailing whitespace is removed. */
   text: string;
-  /** Alerts of the same app with the same key within 10 minutes are collapsed into the first; a hash of the text by default. [A-Za-z0-9:._-], 64 characters at most. */
+  /** Alerts of the same app with the same key within 10 minutes are collapsed into the first; a hash of the text (and image) by default. [A-Za-z0-9:._-], 64 characters at most. */
   key?: string;
+  /**
+   * A photo sent with sendPhoto, the text as its caption (1024 characters at most with the
+   * "[<app>] " prefix): an http(s) URL Telegram downloads, or a local file of 10 MB at most.
+   */
+  image?: string | AlertImageFile;
+}
+
+/** A local image for an alert: its content and the file name Telegram shows. */
+export interface AlertImageFile {
+  data: Blob | Uint8Array;
+  filename: string;
 }
 
 export interface AlertResult {

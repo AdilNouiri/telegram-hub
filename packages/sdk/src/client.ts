@@ -298,7 +298,9 @@ export function createTelegramHub(options: TelegramHubOptions) {
 
     /** Posts "[<app>] <text>" to the hub's alert chat with the hub's alert bot; `sent` is false when the same key was posted less than 10 minutes ago. */
     alert(params: AlertRequest): Promise<AlertResult> {
-      return request<AlertResult>("POST", "/v1/alerts", params);
+      const { image, ...fields } = params;
+      if (image === undefined || typeof image === "string") return request<AlertResult>("POST", "/v1/alerts", params);
+      return request<AlertResult>("POST", "/v1/alerts", uploadForm(fields, "image", image), fileTimeoutMs);
     },
 
     /** Downloads a file received in an event; the hub keeps the bot token. */

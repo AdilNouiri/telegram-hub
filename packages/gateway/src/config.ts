@@ -140,7 +140,7 @@ export class ConfigError extends Error {
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
 
-export function sha256Hex(value: string): string {
+export function sha256Hex(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
