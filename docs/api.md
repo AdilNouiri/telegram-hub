@@ -37,7 +37,7 @@ message was sent.
 | `broadcast({ chatIds, params, method? })` / `getBroadcast(id)` | send to several chats through the queue, with a result per chat |
 | `downloadFile(fileId)` | downloads a received file (the token stays in the hub) |
 | `status(bot?)` | the bot's transport, its webhook state as Telegram reports it, its last update and the last delivery to this app ([Bot status](#bot-status)) |
-| `alert({ text, key? })` | posts `[<app>] <text>` to the hub's alert chat and returns `{ sent }`, which is `false` when the same `key` was posted less than 10 minutes ago ([Alerts](#alerts)) |
+| `alert({ text, key?, image? })` | posts `[<app>] <text>` to the hub's alert chat, as the caption of a photo when `image` (an http(s) URL or a local file `{ data, filename }`) is given, and returns `{ sent }`, which is `false` when the same `key` was posted less than 10 minutes ago ([Alerts](#alerts)) |
 | `verifyAndParse(headers, rawBody)` | verifies and decodes an event |
 
 Every method that takes `chatId` takes `group` instead, the key of a
@@ -677,7 +677,7 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 | `GET /v1/broadcasts/<id>` | result per chat |
 | `GET /v1/bots/<bot>/files/<file_id>` | file content (`application/octet-stream`), 20 MB max |
 | `GET /v1/bots/<bot>/status` | the bot's state, for a diagnostics page ([Bot status](#bot-status)) |
-| `POST /v1/alerts` | `{ text, key? }`: an alert in the hub's alert chat, without any bot permission ([Alerts](#alerts)) |
+| `POST /v1/alerts` | `{ text, key?, image? }` (JSON, or `multipart/form-data` to upload the image): an alert in the hub's alert chat, without any bot permission ([Alerts](#alerts)) |
 
 Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
 401 missing or wrong key, 403 bot, method or chat not allowed (a `chat_id`, `from_chat_id` or
@@ -801,13 +801,35 @@ const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key
 | field | required | meaning |
 |---|---|---|
 | `text` | yes | 1 to 3500 characters once leading and trailing whitespace is removed; sent as plain text, without `parse_mode` |
-| `key` | no | 1 to 64 characters among `A-Z`, `a-z`, `0-9`, `:`, `.`, `_` and `-`; alerts of the same app with the same key within 10 minutes are collapsed into the first one. Without a key, the hub uses a hash of the text, so only the same text is collapsed |
+| `key` | no | 1 to 64 characters among `A-Z`, `a-z`, `0-9`, `:`, `.`, `_` and `-`; alerts of the same app with the same key within 10 minutes are collapsed into the first one. Without a key, the hub uses a hash of the text and of the image, so only the same text with the same image is collapsed |
+| `image` | no | a photo to send with the alert: an `http` or `https` URL of at most 2048 characters that Telegram downloads itself, or, in a `multipart/form-data` body, a file of at most 10 MB (Telegram's limit for a photo) in the `image` field. The hub sends it with `sendPhoto` and the text as its caption, so `[<app>] <text>` must then fit in 1024 characters |
+
+With an image:
+
+```bash
+curl -X POST https://hub.example.com/v1/alerts \
+  -H "authorization: Bearer $HUB_APP_KEY" -H "content-type: application/json" \
+  -d '{ "text": "TikTok draft ready: set this cover", "image": "https://cdn.example.com/cover.jpg" }'
+
+curl -X POST https://hub.example.com/v1/alerts -H "authorization: Bearer $HUB_APP_KEY" \
+  -F text="TikTok draft ready: set this cover" -F image=@cover.jpg
+```
+
+```ts
+await hub.alert({ text: "TikTok draft ready: set this cover", image: "https://cdn.example.com/cover.jpg" });
+await hub.alert({ text: "TikTok draft ready: set this cover", image: { data: await readFile("cover.jpg"), filename: "cover.jpg" } });
+```
 
 - The hub posts `[<app>] <text>`, where `<app>` is the calling app's name in the configuration. The
   message goes through the hub's queue as one of the hub's own jobs, like the hub's own alerts. An
   alert that Telegram refuses, or that is dead-lettered after its retries, raises no other alert,
   which would go to the same chat and fail the same way: `/healthz` answers 503 instead, until a
   later message reaches the alert chat or 24 hours have passed ([Administration](#administration)).
+- An uploaded image is kept in the queued job until it is sent, so a retry after a restart still
+  has it, and dropped from the job once sent; `GET /admin/jobs?payload=true` shows its size, not
+  its content. When Telegram refuses the
+  image for good (an unreachable URL, a file that is not a photo), the hub sends the text alone,
+  followed by Telegram's reason, so the alert still reaches the chat.
 - The answer is `{ "ok": true, "result": { "sent": true } }` when the alert was queued, or
   `"sent": false` when an alert with the same key was posted less than 10 minutes earlier.
   `"sent": true` means the message is queued, not yet delivered by Telegram.
@@ -815,8 +837,9 @@ const { sent } = await hub.alert({ text: "Nightly backup failed: disk full", key
   the hub's own alerts.
 - The hub counts the 10 minutes in memory: after a restart, the next alert with a given key is
   posted even when one was posted just before.
-- Errors: 400 for a missing, empty or too long `text` or an invalid `key`, 401 for a missing or
-  wrong app key, and 503 when the hub configuration has no `alerts`.
+- Errors: 400 for a missing, empty or too long `text` (1024 characters with the prefix when there
+  is an image), an invalid `key` or an invalid or empty `image`, 413 for an image file above
+  10 MB, 401 for a missing or wrong app key, and 503 when the hub configuration has no `alerts`.
 
 ### Administration
 

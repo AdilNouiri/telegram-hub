@@ -128,11 +128,30 @@ export async function callTelegram<T>(
 
 const lastAlertAt = new WeakMap<HubContext, Map<string, number>>();
 
+/** An image for an alert: an http(s) URL Telegram downloads, or a file the hub uploads. */
+export type AlertImage = string | { data: Buffer; filename: string; type: string };
+
+// A photo's caption: "0-1024 characters after entities parsing" (https://core.telegram.org/bots/api#sendphoto).
+export const MAX_CAPTION_LENGTH = 1024;
+
+/**
+ * The payload of a send job. `upload` is a file kept in the job (base64), so that a retry after a
+ * restart still has it; `fallback` is sent instead when Telegram refuses the call for good.
+ */
+export interface SendJobPayload {
+  method: string;
+  params: Record<string, unknown>;
+  /** `data` is emptied once the file is sent, and `bytes` then keeps its size. */
+  upload?: { field: string; data: string; filename: string; type: string; bytes?: number };
+  fallback?: { method: string; params: Record<string, unknown> };
+}
+
 /**
  * Queues `text` for the configured alert chat as a job of the hub itself, at most once per `key`
- * every 10 minutes. Returns whether the message was queued.
+ * every 10 minutes. With an image, the text is its caption and the job keeps the text alone as a
+ * fallback for an image Telegram refuses. Returns whether the message was queued.
  */
-export function queueAlert(ctx: HubContext, key: string, text: string): boolean {
+export function queueAlert(ctx: HubContext, key: string, text: string, image?: AlertImage): boolean {
   const target = ctx.config.alerts;
   if (!target) return false;
   let seen = lastAlertAt.get(ctx);
@@ -144,7 +163,17 @@ export function queueAlert(ctx: HubContext, key: string, text: string): boolean 
   seen.set(key, now);
   const params: Record<string, unknown> = { chat_id: target.chatId, text: text.slice(0, 4096) };
   if (target.threadId !== undefined) params.message_thread_id = target.threadId;
-  ctx.store.enqueue({ kind: "send", app: HUB_APP, bot: target.bot, orderKey: `${target.bot}:${target.chatId}`, payload: { method: "sendMessage", params }, now });
+  let payload: SendJobPayload = { method: "sendMessage", params };
+  if (image !== undefined) {
+    const { text: caption, ...photoParams } = params;
+    payload = {
+      method: "sendPhoto",
+      params: { ...photoParams, caption: (caption as string).slice(0, MAX_CAPTION_LENGTH), ...(typeof image === "string" ? { photo: image } : {}) },
+      ...(typeof image === "string" ? {} : { upload: { field: "photo", data: image.data.toString("base64"), filename: image.filename, type: image.type } }),
+      fallback: { method: "sendMessage", params },
+    };
+  }
+  ctx.store.enqueue({ kind: "send", app: HUB_APP, bot: target.bot, orderKey: `${target.bot}:${target.chatId}`, payload, now });
   ctx.metrics.alertsSent++;
   ctx.kickQueue();
   return true;

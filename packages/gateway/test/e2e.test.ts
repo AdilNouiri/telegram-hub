@@ -660,6 +660,78 @@ describe("app alerts", () => {
     }
   });
 
+  it("sends an alert with an image URL or an uploaded image as a photo, the text as its caption", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER, threadId: 7 } }));
+    const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    try {
+      assert.deepEqual(await ops.alert({ text: "Draft ready: set this cover", image: "https://example.com/cover.jpg" }), { sent: true });
+      assert.deepEqual(await ops.alert({ text: "Draft ready: set this cover", image: { data: png, filename: "cover.png" }, key: "draft:42" }), { sent: true });
+      assert.deepEqual(await ops.alert({ text: "Draft ready: set this cover" }), { sent: true }, "the same text without an image is another alert");
+      assert.deepEqual(await ops.alert({ text: "Draft ready: set this cover", image: "https://example.com/cover.jpg" }), { sent: false }, "the same text and image are collapsed");
+      await hub.drain();
+      const photos = telegram.callsTo("sendPhoto");
+      assert.equal(photos.length, 2);
+      assert.deepEqual(photos[0]!.params, { chat_id: OWNER, message_thread_id: 7, caption: "[ops] Draft ready: set this cover", photo: "https://example.com/cover.jpg" });
+      assert.deepEqual(photos[1]!.params, { chat_id: String(OWNER), message_thread_id: "7", caption: "[ops] Draft ready: set this cover" });
+      assert.equal(photos[1]!.files?.photo?.name, "cover.png");
+      assert.deepEqual(new Uint8Array(photos[1]!.files!.photo!.bytes), png);
+      assert.deepEqual(telegram.callsTo("sendMessage").map((call) => call.params.text), ["[ops] Draft ready: set this cover"]);
+
+      const listed = await hub.api("GET", "/admin/jobs?status=done&app=_hub&payload=true", undefined, ADMIN_KEY);
+      const upload = listed.body.result.jobs.map((job: { payload: { upload?: unknown } }) => job.payload.upload).find(Boolean);
+      assert.deepEqual(upload, { field: "photo", filename: "cover.png", type: "application/octet-stream", bytes: png.length }, "the listing shows the file's size, not its content");
+      const stored = hub.hub.ctx.store.listJobs({ status: "done", app: "_hub", limit: 10 }).map((job) => JSON.parse(job.payload) as { upload?: { data: string } });
+      assert.deepEqual(stored.filter((payload) => payload.upload).map((payload) => payload.upload!.data), [""], "a sent file is dropped from its job");
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("sends the text alone when Telegram refuses the image", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }));
+    const ops = createTelegramHub({ url: hub.url, appKey: APP_KEY });
+    try {
+      telegram.failNext("sendPhoto", { error_code: 400, description: "Bad Request: wrong file identifier/HTTP URL specified" });
+      assert.deepEqual(await ops.alert({ text: "Draft ready", image: "https://example.com/missing.jpg" }), { sent: true });
+      await hub.drain();
+      assert.deepEqual(telegram.callsTo("sendMessage").map((call) => call.params), [
+        { chat_id: OWNER, text: "[ops] Draft ready\n(sendPhoto refused by Telegram: Bad Request: wrong file identifier/HTTP URL specified)" },
+      ]);
+      assert.equal((await fetch(`${hub.url}/healthz`)).status, 200, "the alert reached the chat");
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
+  it("refuses an invalid image, and a text too long for a caption, with a 400", async () => {
+    const telegram = await startFakeTelegram();
+    const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9", { alerts: { bot: "ops", chatId: OWNER } }));
+    try {
+      const invalid: unknown[] = [
+        { text: "ok", image: "" },
+        { text: "ok", image: "not a url" },
+        { text: "ok", image: "ftp://example.com/a.jpg" },
+        { text: "ok", image: `https://example.com/${"a".repeat(2048)}` },
+        { text: "ok", image: 7 },
+        { text: "x".repeat(1019), image: "https://example.com/a.jpg" },
+      ];
+      for (const body of invalid) assert.equal((await hub.api("POST", "/v1/alerts", body)).status, 400, JSON.stringify(body).slice(0, 80));
+      const longest = await hub.api("POST", "/v1/alerts", { text: "x".repeat(1018), image: "https://example.com/a.jpg" });
+      assert.equal(longest.status, 200, "1024 characters with the '[ops] ' prefix");
+      await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "ok", image: { data: new Uint8Array(), filename: "empty.png" } }), (error: HubApiError) => error.status === 400);
+      const tooLarge = new Uint8Array(10 * 1024 * 1024 + 1);
+      await assert.rejects(createTelegramHub({ url: hub.url, appKey: APP_KEY }).alert({ text: "ok", image: { data: tooLarge, filename: "big.png" } }), (error: HubApiError) => error.status === 413);
+    } finally {
+      await hub.close();
+      await telegram.close();
+    }
+  });
+
   it("answers 503 when the hub has no alert chat", async () => {
     const telegram = await startFakeTelegram();
     const hub = await startHub(telegram, baseConfig("http://127.0.0.1:9"));

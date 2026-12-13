@@ -1,5 +1,5 @@
 import { HEADER_EVENT_ID, HEADER_EVENT_TYPE, HEADER_SIGNATURE, HEADER_TIMESTAMP, signPayload } from "@adilnouiri/telegram-hub-sdk";
-import { callTelegram, HUB_APP, RateLimitedError, raiseAlert, type HubContext } from "./context.ts";
+import { callTelegram, HUB_APP, RateLimitedError, raiseAlert, type HubContext, type SendJobPayload } from "./context.ts";
 import type { JobRow } from "./store.ts";
 import { TelegramError } from "./telegram.ts";
 
@@ -157,13 +157,25 @@ export class Queue {
   }
 
   private async send(job: JobRow): Promise<void> {
-    const { method, params } = JSON.parse(job.payload) as { method: string; params: Record<string, unknown> };
+    const { method, params, upload, fallback } = JSON.parse(job.payload) as SendJobPayload;
+    if (upload) params[upload.field] = new File([Buffer.from(upload.data, "base64")], upload.filename, { type: upload.type });
     const now = () => this.ctx.now();
     try {
-      const result = await callTelegram(this.ctx, job.bot, method, params);
+      const result = await callTelegram(this.ctx, job.bot, method, params).catch((error: unknown) => {
+        if (!fallback || !(error instanceof TelegramError) || error.errorCode === 429 || error.errorCode < 400 || error.errorCode >= 500) throw error;
+        this.ctx.log.warn("send refused, sending its fallback", { job: job.id, app: job.app, bot: job.bot, method, error: error.description });
+        const text = `${String(fallback.params.text)}\n(${method} refused by Telegram: ${error.description})`;
+        return callTelegram(this.ctx, job.bot, fallback.method, { ...fallback.params, text: text.slice(0, 4096) });
+      });
       recordSentMessages(this.ctx, job.bot, job.app, result);
       const messageId = (result as { message_id?: number } | null)?.message_id;
       this.ctx.store.finishJob(job.id, "done", now(), { result: messageId === undefined ? {} : { messageId } });
+      if (upload) {
+        // A sent file is never needed again: keep its size, not megabytes of base64, for the retention period.
+        const { [upload.field]: _file, ...sentParams } = params;
+        const { data, ...sentUpload } = upload;
+        this.ctx.store.setJobPayload(job.id, { method, params: sentParams, upload: { ...sentUpload, data: "", bytes: Buffer.from(data, "base64").length }, ...(fallback ? { fallback } : {}) });
+      }
       this.ctx.metrics.sendsSucceeded++;
     } catch (error) {
       if (error instanceof RateLimitedError || (error instanceof TelegramError && error.errorCode === 429)) {
