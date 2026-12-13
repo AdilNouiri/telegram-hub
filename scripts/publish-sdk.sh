@@ -13,6 +13,8 @@ fail() {
 }
 
 [ -n "${!token_setting:-}" ] || fail "$token_setting is not set: run under vault run --project claude"
+token="${!token_setting}"
+unset "$token_setting"
 [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
 
 version="$(node --print 'require("./packages/sdk/package.json").version')"
@@ -21,7 +23,8 @@ head="$(git rev-parse HEAD)"
 
 local_commit="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}")" || fail "tag $tag is missing"
 [ "$local_commit" = "$head" ] || fail "tag $tag is not at HEAD"
-remote_commit="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk '{c = $1} /\^\{\}$/ {p = $1} END {print (p != "" ? p : c)}')"
+remote_refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")" || fail "git ls-remote origin failed"
+remote_commit="$(awk '{c = $1} /\^\{\}$/ {p = $1} END {print (p != "" ? p : c)}' <<<"$remote_refs")"
 [ "$remote_commit" = "$head" ] || fail "tag $tag is not on origin at HEAD"
 
 npm ci
@@ -29,9 +32,9 @@ npm run check
 
 config_dir="$(mktemp -d)"
 trap 'rm -rf "$config_dir"' EXIT
-umask 077
 printf '@adilnouiri:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=${%s}\n' "$token_setting" \
   >"$config_dir/publish.npmrc"
 
+export "$token_setting=$token"
 npm publish --workspace packages/sdk --userconfig "$config_dir/publish.npmrc"
 echo "publish-sdk: published @adilnouiri/telegram-hub-sdk@$version"
