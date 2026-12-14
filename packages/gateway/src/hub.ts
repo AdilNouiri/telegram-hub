@@ -10,7 +10,7 @@ import { expirePrompts } from "./prompts.ts";
 import { Queue } from "./queue.ts";
 import { RateLimiter } from "./rate-limit.ts";
 import { Store } from "./store.ts";
-import { createTelegramClient, TelegramError } from "./telegram.ts";
+import { createTelegramClient, TelegramError, TelegramNetworkError } from "./telegram.ts";
 
 export { ConfigError, loadConfig, parseConfig, type HubConfig } from "./config.ts";
 export { createLogger, type Logger } from "./log.ts";
@@ -24,9 +24,12 @@ export interface HubDependencies {
   now?: () => number;
   /** Long-polling timeout in seconds; tests shorten it. */
   pollTimeoutSeconds?: number;
+  /** Waits before each new try of a bot's startup setup after a network error; tests shorten them. */
+  setupRetryDelaysMs?: readonly number[];
 }
 
 const POLL_HTTP_MARGIN_MS = 10_000;
+const SETUP_RETRY_DELAYS_MS = [5_000, 15_000, 60_000, 5 * 60_000];
 const MAINTENANCE_INTERVAL_MS = 60_000;
 const WEBHOOK_CHECK_INTERVAL_MS = 5 * 60_000;
 
@@ -242,19 +245,49 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
     }
   }
 
+  async function setupBot(name: string, bot: BotRuntime): Promise<void> {
+    const me = await bot.client.call<{ first_name: string; username?: string }>("getMe");
+    if (me.username) bot.username = me.username;
+    bot.firstName = me.first_name;
+    if (bot.config.transport === "webhook") await setWebhook(name);
+    if (botCommands(bot.config).length > 0) await syncCommands(name);
+    log.info("bot ready", { bot: name, username: bot.username, transport: bot.config.transport });
+  }
+
+  function setupFailed(name: string, bot: BotRuntime, error: unknown): void {
+    bot.lastError = { at: now(), message: (error as Error).message };
+    log.error("bot setup failed; the hub keeps running and retries webhook/commands on the admin endpoints", { bot: name, error });
+    raiseAlert(ctx, `setup:${name}`, `bot ${name}: setup failed at startup: ${(error as Error).message}`);
+  }
+
+  /** A network error at boot is usually brief: the setup is tried again before anyone is alerted. */
+  async function retrySetup(name: string, bot: BotRuntime, firstError: unknown): Promise<void> {
+    const signal = polling.signal;
+    let error = firstError;
+    for (const delay of deps.setupRetryDelaysMs ?? SETUP_RETRY_DELAYS_MS) {
+      bot.lastError = { at: now(), message: (error as Error).message };
+      log.warn("bot setup failed on a network error; retrying", { bot: name, error, retryInMs: delay });
+      await sleep(delay, undefined, { signal }).catch(() => undefined);
+      if (signal.aborted) return;
+      try {
+        await setupBot(name, bot);
+        delete bot.lastError;
+        return;
+      } catch (next) {
+        error = next;
+        if (!(next instanceof TelegramNetworkError)) break;
+      }
+    }
+    setupFailed(name, bot, error);
+  }
+
   async function start(): Promise<void> {
     for (const [name, bot] of bots) {
       try {
-        const me = await bot.client.call<{ first_name: string; username?: string }>("getMe");
-        if (me.username) bot.username = me.username;
-        bot.firstName = me.first_name;
-        if (bot.config.transport === "webhook") await setWebhook(name);
-        if (botCommands(bot.config).length > 0) await syncCommands(name);
-        log.info("bot ready", { bot: name, username: bot.username, transport: bot.config.transport });
+        await setupBot(name, bot);
       } catch (error) {
-        bot.lastError = { at: now(), message: (error as Error).message };
-        log.error("bot setup failed; the hub keeps running and retries webhook/commands on the admin endpoints", { bot: name, error });
-        raiseAlert(ctx, `setup:${name}`, `bot ${name}: setup failed at startup: ${(error as Error).message}`);
+        if (error instanceof TelegramNetworkError) pollers.push(retrySetup(name, bot, error));
+        else setupFailed(name, bot, error);
       }
       if (bot.config.transport === "polling") pollers.push(pollLoop(bot));
     }
