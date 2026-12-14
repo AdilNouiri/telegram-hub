@@ -265,13 +265,14 @@ export function createHub(config: HubConfig, deps: HubDependencies) {
     const signal = polling.signal;
     let error = firstError;
     for (const delay of deps.setupRetryDelaysMs ?? SETUP_RETRY_DELAYS_MS) {
-      bot.lastError = { at: now(), message: (error as Error).message };
+      const setupError = { at: now(), message: (error as Error).message };
+      bot.lastError = setupError;
       log.warn("bot setup failed on a network error; retrying", { bot: name, error, retryInMs: delay });
       await sleep(delay, undefined, { signal }).catch(() => undefined);
       if (signal.aborted) return;
       try {
         await setupBot(name, bot);
-        delete bot.lastError;
+        if (bot.lastError === setupError) delete bot.lastError;
         return;
       } catch (next) {
         error = next;
