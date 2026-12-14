@@ -13,7 +13,9 @@ do not set `publicUrl`, or force `HUB_TRANSPORT=polling`.
 
 The hub calls `setWebhook` (with `secret_token` and `allowed_updates`) and `setMyCommands` at
 every startup: changing the URL, the secret or the commands only requires a restart. A bot whose
-setup fails at startup raises an alert. Every 5 minutes, the hub also checks with
+setup fails at startup raises an alert; after a network error (Telegram unreachable, a timeout)
+the hub first tries the setup again after 5 s, 15 s, 1 min and 5 min, and alerts when the last
+try fails too or a try fails with a Bot API error. Every 5 minutes, the hub also checks with
 `getWebhookInfo` that Telegram still sends each webhook bot's updates to the hub's URL; when the
 webhook is missing or points elsewhere, the hub sets it again and raises an alert.
 
