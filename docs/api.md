@@ -27,7 +27,7 @@ message was sent.
 | `send({ chatId, text, parseMode?, threadId?, replyToMessageId?, silent?, buttons?, replyMarkup?, extra? })` | `sendMessage`; plain text longer than 4096 characters is split by the hub (the last part is returned) |
 | `edit({ chatId, messageId, text, … })` | `editMessageText` |
 | `answer({ callbackQueryId, text?, showAlert? })` | `answerCallbackQuery` for the app's own buttons |
-| `sendPhoto` / `sendVideo` / `sendDocument({ chatId, file, caption?, … })` | by HTTPS URL, by `file_id`, or a local file `{ data, filename }` (`data`: a `Blob`, `Buffer` or `Uint8Array`) uploaded as `multipart/form-data`, 50 MiB max ([Uploading files](#uploading-files)) |
+| `sendPhoto` / `sendVideo` / `sendDocument({ chatId, file, caption?, … })` | by HTTPS URL, by `file_id`, or a local file `{ data, filename }` (`data`: a `Blob`, `Buffer` or `Uint8Array`) uploaded as `multipart/form-data`, 50 MB max ([Uploading files](#uploading-files)) |
 | `deleteMessage({ chatId, messageId })` | `deleteMessage` |
 | `call(method, params, bot?)` | any allowed method, with raw Bot API parameters (`sendMediaGroup`, `sendChatAction`, `pinChatMessage`…) |
 | `prompt({ chatId, text, options \| input, mode?, ttlSeconds?, role?, metadata?, … })` | generic action message (see below) |
@@ -737,9 +737,10 @@ await hub.sendVideo({
 });
 ```
 
-- The file may be up to 50 MiB (52,428,800 bytes), Telegram's upload limit for files other than
-  photos, and the rest of the form up to 1 MiB more; above that the hub answers 413.
-  Telegram itself refuses a photo above 10 MB. Every other request keeps the 1 MB JSON limit, and
+- The whole body may be up to 50 MiB (52,428,800 bytes), Telegram's upload limit for files other
+  than photos. Telegram counts the whole form too (measured on 2026-12-19), so a file of exactly
+  50 MiB never passes: keep the file at least 64 KiB smaller, which leaves room for the caption, the
+  buttons and the form itself. Telegram also refuses a photo above 10 MB. Every other request keeps the 1 MB JSON limit, and
   a `multipart/form-data` body sent to another method is refused (400).
 - The hub applies the checks of the JSON path: the app may use the bot, the chat is in the
   bot's access lists (`chat_id` arrives as text, and a decimal string counts as the number), the
