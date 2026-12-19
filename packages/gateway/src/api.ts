@@ -216,7 +216,7 @@ export function createRequestHandler(ctx: HubContext, admin: AdminActions) {
         const status = error.errorCode >= 400 && error.errorCode < 500 ? error.errorCode : 502;
         return sendError(res, status, `Telegram: ${error.description}`, error.retryAfter);
       }
-      if (error instanceof TelegramNetworkError) return sendError(res, 502, error.message);
+      if (error instanceof TelegramNetworkError) return sendError(res, 504, error.message);
       ctx.log.error("request failed", { method: req.method, path, error });
       return sendError(res, 500, "internal error");
     }

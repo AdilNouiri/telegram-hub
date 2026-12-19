@@ -447,6 +447,22 @@ describe("end to end", () => {
     assert.equal(telegram.calls.length, 1, "only the first upload reached Telegram");
   });
 
+  it("answers 504 when Telegram received a send but its answer was lost, and 502 for Telegram's own server error", async () => {
+    const file = { data: Buffer.from("fake video content"), filename: "clip.mp4" };
+    const sends: [string, () => Promise<unknown>][] = [
+      ["sendMessage", () => sdk.send({ chatId: OWNER, text: "hello" })],
+      ["sendPhoto", () => sdk.sendPhoto({ chatId: OWNER, file })],
+      ["sendVideo", () => sdk.sendVideo({ chatId: OWNER, file })],
+    ];
+    for (const [method, send] of sends) {
+      telegram.dropNext(method);
+      await assert.rejects(send(), (error: HubApiError) => error.status === 504 && error.description.startsWith(`${method}: network error`));
+      assert.equal(telegram.callsTo(method).length, 1, "the call reached Telegram, once");
+      telegram.failNext(method, { error_code: 500, description: "Internal Server Error" });
+      await assert.rejects(send(), (error: HubApiError) => error.status === 502);
+    }
+  });
+
   it("broadcasts through the queue with per-chat results", async () => {
     telegram.failNext("sendMessage", { error_code: 403, description: "Forbidden: bot was blocked by the user" });
     const started = await sdk.broadcast({ chatIds: [OWNER, MEMBER], params: { text: "Maintenance at 22:00" } });
