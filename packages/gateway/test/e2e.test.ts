@@ -430,7 +430,7 @@ describe("end to end", () => {
     const declaredTooLarge = await new Promise<number>((resolve, reject) => {
       const request = httpRequest(`${hub.url}/v1/bots/ops/sendVideo`, {
         method: "POST",
-        headers: { authorization: `Bearer ${APP_KEY}`, "content-type": "multipart/form-data; boundary=x", "content-length": String(MAX_UPLOAD_BYTES + 1) },
+        headers: { authorization: `Bearer ${APP_KEY}`, "content-type": "multipart/form-data; boundary=x", "content-length": String(MAX_UPLOAD_BYTES + MAX_BODY_BYTES + 1) },
       });
       request.on("error", reject);
       request.on("response", (response) => {
@@ -445,6 +445,19 @@ describe("end to end", () => {
     });
     assert.equal(declaredTooLarge, 413, "refused from the declared length, before the body is read");
     assert.equal(telegram.calls.length, 1, "only the first upload reached Telegram");
+  });
+
+  it("accepts a file of exactly the upload limit with its other fields, and refuses a file one byte larger", async () => {
+    const largest = Buffer.alloc(MAX_UPLOAD_BYTES, 7);
+    const params = { chatId: OWNER, caption: "é".repeat(1024), buttons: [[{ text: "Approve", data: "rv:ok:1" }]] };
+    await sdk.sendVideo({ ...params, file: { data: largest, filename: "reel.mp4" } });
+    const sent = telegram.callsTo("sendVideo");
+    assert.equal(sent.length, 1);
+    assert.ok(sent[0]!.files!.video!.bytes.equals(largest));
+
+    const tooLarge = { data: Buffer.alloc(MAX_UPLOAD_BYTES + 1, 7), filename: "reel.mp4" };
+    await assert.rejects(sdk.sendVideo({ ...params, file: tooLarge }), (error: HubApiError) => error.status === 413 && /^video must be at most 52428800 bytes/.test(error.description));
+    assert.equal(telegram.callsTo("sendVideo").length, 1, "the larger file did not reach Telegram");
   });
 
   it("broadcasts through the queue with per-chat results", async () => {

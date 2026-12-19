@@ -316,7 +316,6 @@ async function alertImage(value: unknown): Promise<AlertImage | undefined> {
   }
   if (value instanceof File) {
     if (value.size === 0) throw new HttpError(400, "image is an empty file");
-    if (value.size > MAX_PHOTO_BYTES) throw new HttpError(413, `image must be at most ${MAX_PHOTO_BYTES} bytes, Telegram's limit for a photo`);
     return { data: Buffer.from(await value.arrayBuffer()), filename: value.name || "image", type: value.type || "application/octet-stream" };
   }
   throw new HttpError(400, "image must be an http(s) URL, or a file sent as multipart/form-data");
