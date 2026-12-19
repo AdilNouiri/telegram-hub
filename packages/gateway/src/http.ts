@@ -3,7 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 export const MAX_BODY_BYTES = 1024 * 1024;
 // A bot uploads at most 10 MB for a photo and 50 MB for other files with multipart/form-data
-// (https://core.telegram.org/bots/api#sending-files, read on 2026-10-12, Bot API 10.3). The limit covers the file alone.
+// (https://core.telegram.org/bots/api#sending-files, read on 2026-10-12, Bot API 10.3). Its 50 MB is 50 MiB for the whole body:
+// measured on 2026-12-19, a file of 50 MiB less 1 KiB passed with a short caption and got a 413 with a 2,000-byte one.
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** An error with an HTTP status, rendered with the Bot API error shape. */
@@ -47,12 +48,9 @@ export function isMultipart(req: IncomingMessage): boolean {
   return /^multipart\/form-data\b/i.test(req.headers["content-type"] ?? "");
 }
 
-/**
- * Reads a multipart/form-data body into an object: text fields as strings, files as File objects.
- * The body may exceed `maxFileBytes` by MAX_BODY_BYTES, the room a JSON body has for the other fields.
- */
-export async function readFormFields(req: IncomingMessage, maxFileBytes: number): Promise<Record<string, unknown>> {
-  const body = await readBody(req, maxFileBytes + MAX_BODY_BYTES);
+/** Reads a multipart/form-data body into an object: text fields as strings, files as File objects. */
+export async function readFormFields(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  const body = await readBody(req, limit);
   let form: FormData;
   try {
     form = await new Request("http://hub.invalid/", { method: "POST", headers: { "content-type": req.headers["content-type"] ?? "" }, body }).formData();
@@ -61,10 +59,7 @@ export async function readFormFields(req: IncomingMessage, maxFileBytes: number)
   }
   const fields: Record<string, unknown> = {};
   // A repeated field keeps its last value, as a repeated key does in JSON.
-  for (const [key, value] of form) {
-    if (value instanceof File && value.size > maxFileBytes) throw new HttpError(413, `${key} must be at most ${maxFileBytes} bytes, Telegram's upload limit`);
-    fields[key] = value;
-  }
+  for (const [key, value] of form) fields[key] = value;
   return fields;
 }
 
