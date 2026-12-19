@@ -43,6 +43,7 @@ export async function startFakeTelegram() {
   const pendingUpdates: TgUpdate[] = [];
   const failures = new Map<string, { error_code: number; description: string; retry_after?: number }[]>();
   const held = new Map<string, Promise<void>>();
+  const dropped = new Set<string>();
   let webhookInfo: Record<string, unknown> = { url: "", pending_update_count: 0 };
   let nextMessageId = 100;
   const server = createServer(async (req, res) => {
@@ -79,6 +80,7 @@ export async function startFakeTelegram() {
       res.end(JSON.stringify(payload));
     };
     await held.get(method);
+    if (dropped.delete(method)) return void req.socket.destroy();
     const failure = failures.get(method)?.shift();
     if (failure) {
       const { retry_after, ...rest } = failure;
@@ -130,6 +132,10 @@ export async function startFakeTelegram() {
     /** Makes the next call(s) to `method` fail with these errors, in order. */
     failNext(method: string, ...errors: { error_code: number; description: string; retry_after?: number }[]) {
       failures.set(method, [...(failures.get(method) ?? []), ...errors]);
+    },
+    /** Closes the connection of the next call to `method` without an answer (the call is recorded). */
+    dropNext(method: string) {
+      dropped.add(method);
     },
     /** Holds the answers to `method` (the calls are recorded) until the returned function is called. */
     hold(method: string): () => void {

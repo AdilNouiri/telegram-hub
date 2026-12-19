@@ -682,9 +682,15 @@ Authentication: `Authorization: Bearer <app key>`. Responses use the Bot API for
 Codes: 400 invalid request (empty text, `callback_data` outside the prefix or longer than 64 bytes…),
 401 missing or wrong key, 403 bot, method or chat not allowed (a `chat_id`, `from_chat_id` or
 `reply_parameters.chat_id` outside the bot's [access lists](configuration.md#access-control)),
-404 unknown, 409 prompt already closed, 429 rate limit (with `retry_after`), 502 Telegram
-unreachable, 503 no alert chat in the hub configuration (`POST /v1/alerts`). Errors from Telegram
-are returned with their code and description.
+404 unknown, 409 prompt already closed, 413 body or file too large, 429 rate limit (with
+`retry_after`), 500 internal error, 502 Telegram answered with a server error, 503 not sent: refused
+before any Bot API call (today only `POST /v1/alerts` without an alert chat in the hub
+configuration), 504 the Bot API call got no usable answer (network error or timeout). Telegram's 4xx
+errors are returned with their code and description.
+
+After a 503, nothing was sent: an app may send again. After a 500, 502 or 504, the message may have
+been sent: sending it again can post it twice. A plain text the hub splits can also fail, with any
+code, after its first parts were sent.
 
 ### Sending to a named group
 
@@ -781,7 +787,7 @@ await hub.sendVideo({
   `retentionDays` days, and are `null` when it holds none.
 
 The answer never contains a token or a secret. In webhook mode, when Telegram cannot be reached,
-the call fails like a Bot API call (502, or Telegram's own error code).
+the call fails like a Bot API call (504, or Telegram's own error code).
 
 ### Alerts
 
