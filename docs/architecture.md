@@ -81,8 +81,8 @@ update unacknowledged.
 ### File uploads
 
 An app uploads a file with a `multipart/form-data` body on the six methods that take one
-(`sendPhoto`, `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice`, `sendAnimation`), up to 50 MB,
-Telegram's upload limit for bots; every other request keeps the 1 MB limit. The hub reads the form
+(`sendPhoto`, `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice`, `sendAnimation`): a file of up to
+50 MiB, Telegram's upload limit for bots, plus 1 MiB for the rest of the form; every other request keeps the 1 MB limit. The hub reads the form
 into an object shaped like a JSON body, so the upload goes through the same checks and the same
 call path, and the Telegram client sends `multipart/form-data` whenever a parameter is a file.
 Telegram receives a new form built from the checked fields, never the app's raw body, so a field

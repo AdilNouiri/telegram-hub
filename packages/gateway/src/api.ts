@@ -4,7 +4,7 @@ import { FILE_METHODS, type TgUpdate } from "@adilnouiri/telegram-hub-sdk";
 import { sha256Hex, type AppConfig } from "./config.ts";
 import { HUB_APP, RateLimitedError, type HubContext } from "./context.ts";
 import { addGroupTopic, createGroupLink, groupsStatus, leaveGroup } from "./groups.ts";
-import { bearerToken, HttpError, isMultipart, MAX_BODY_BYTES, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
+import { bearerToken, HttpError, isMultipart, MAX_UPLOAD_BYTES, readBody, readFormFields, readJsonObject, safeEqual, sendError, sendJson } from "./http.ts";
 import { ingest, runEffects } from "./ingest.ts";
 import { allowedMethod, appAlert, botStatus, broadcast, broadcastStatus, callMethod, downloadFile, MAX_PHOTO_BYTES } from "./outbound.ts";
 import { closePrompt, createPrompt, getPrompt, updatePrompt } from "./prompts.ts";
@@ -111,7 +111,7 @@ async function handleV1(ctx: HubContext, req: IncomingMessage, res: ServerRespon
   }
   if (resource === "alerts" && !id && method === "POST") {
     // The form's text fields and headers come on top of the photo itself.
-    const body = isMultipart(req) ? await readFormFields(req, MAX_PHOTO_BYTES + MAX_BODY_BYTES) : await readJsonObject(req);
+    const body = isMultipart(req) ? await readFormFields(req, MAX_PHOTO_BYTES) : await readJsonObject(req);
     return sendJson(res, 200, { ok: true, result: await appAlert(ctx, app.name, body) });
   }
   throw new HttpError(404, "not found");

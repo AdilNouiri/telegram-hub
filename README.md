@@ -171,8 +171,8 @@ example: [docs/api.md](docs/api.md).
   [architecture](docs/architecture.md#a-single-instance)). The apps, on the other hand, can be replicated freely.
 - **At-least-once** delivery and ordering guaranteed **per app and per chat** only.
 - Files are sent by URL, by `file_id`, or uploaded as `multipart/form-data` on `sendPhoto`,
-  `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice` and `sendAnimation`, **up to 50 MB** per
-  request (Telegram's upload limit for bots, 10 MB for a photo). The hub holds several copies of
+  `sendVideo`, `sendDocument`, `sendAudio`, `sendVoice` and `sendAnimation`, **up to 50 MiB** per
+  file (Telegram's upload limit for bots, 10 MB for a photo). The hub holds several copies of
   an upload in memory while it handles it: one 50 MB upload took its RSS to about 490 MB
   ([deployment](docs/deployment.md#memory-and-footprint)). Downloads are limited to 20 MB (the
   `getFile` limit).

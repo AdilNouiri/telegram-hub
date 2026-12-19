@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 export const MAX_BODY_BYTES = 1024 * 1024;
 // A bot uploads at most 10 MB for a photo and 50 MB for other files with multipart/form-data
-// (https://core.telegram.org/bots/api#sending-files, read on 2026-10-12, Bot API 10.3). The limit covers the whole body.
+// (https://core.telegram.org/bots/api#sending-files, read on 2026-10-12, Bot API 10.3). The limit covers the file alone.
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /** An error with an HTTP status, rendered with the Bot API error shape. */
@@ -47,9 +47,12 @@ export function isMultipart(req: IncomingMessage): boolean {
   return /^multipart\/form-data\b/i.test(req.headers["content-type"] ?? "");
 }
 
-/** Reads a multipart/form-data body into an object: text fields as strings, files as File objects. */
-export async function readFormFields(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
-  const body = await readBody(req, limit);
+/**
+ * Reads a multipart/form-data body into an object: text fields as strings, files as File objects.
+ * The body may exceed `maxFileBytes` by MAX_BODY_BYTES, the room a JSON body has for the other fields.
+ */
+export async function readFormFields(req: IncomingMessage, maxFileBytes: number): Promise<Record<string, unknown>> {
+  const body = await readBody(req, maxFileBytes + MAX_BODY_BYTES);
   let form: FormData;
   try {
     form = await new Request("http://hub.invalid/", { method: "POST", headers: { "content-type": req.headers["content-type"] ?? "" }, body }).formData();
@@ -58,7 +61,10 @@ export async function readFormFields(req: IncomingMessage, limit: number): Promi
   }
   const fields: Record<string, unknown> = {};
   // A repeated field keeps its last value, as a repeated key does in JSON.
-  for (const [key, value] of form) fields[key] = value;
+  for (const [key, value] of form) {
+    if (value instanceof File && value.size > maxFileBytes) throw new HttpError(413, `${key} must be at most ${maxFileBytes} bytes, Telegram's upload limit`);
+    fields[key] = value;
+  }
   return fields;
 }
 
