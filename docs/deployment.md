@@ -235,9 +235,11 @@ expiry-watch job announces the renewal before that day.
    `scripts/publish-sdk.sh` refuses, before changing anything (exit 2), an unset
    `TELEGRAM_HUB_GITHUB_PACKAGES_PUBLISH_TOKEN` (a classic personal access token with the
    `write:packages` scope), a tree that is not clean, and a tag `sdk-v<version>` that is
-   missing, not at `HEAD` or not on `origin` at that commit. It then runs `npm ci` and
-   `npm run check` without the token in their environment, and publishes through a
-   temporary npm config file that names the token variable, never its value.
+   missing, not at `HEAD` or not on `origin` at that commit. `vault run` exports
+   every secret of the project, so the script first drops all but a few plain variables:
+   `npm ci` and `npm run check` inherit no secret, and `npm publish` gets only this token,
+   through a temporary npm config file that names the token variable, never its value. The
+   SDK is rebuilt from scratch, so that no stale file of `packages/sdk/dist` is packed.
 
 ## Backup
 
