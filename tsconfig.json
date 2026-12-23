@@ -9,7 +9,8 @@
     "packages/*/test/**/*.ts",
     "examples/**/*.ts",
     "tools/*/src/**/*.ts",
-    "tools/*/test/**/*.ts"
+    "tools/*/test/**/*.ts",
+    "scripts/test/**/*.ts"
   ],
   // These load teleproto, which only `npm ci --prefix tools/group-admin` installs; that package's own check covers them.
   "exclude": ["tools/group-admin/src/main.ts", "tools/group-admin/src/teleproto.ts"]
