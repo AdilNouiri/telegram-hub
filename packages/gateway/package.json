@@ -20,6 +20,6 @@
   },
   "dependencies": {
     "@adilnouiri/telegram-hub-sdk": "0.2.0",
-    "@sentry/node": "11.27.0"
+    "@sentry/node": "11.29.0"
   }
 }
