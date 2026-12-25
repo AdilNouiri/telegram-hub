@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Telegram Hub gateway: owns bot tokens and webhooks, routes updates to apps, sends on their behalf",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"

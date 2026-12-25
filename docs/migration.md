@@ -120,19 +120,18 @@ arrive as `callback` events, to be acknowledged with `hub.answer(...)`.
 
 ## 4. Review bot with multi-step buttons and billable approval
 
-Situation: a review bot for a client's scraping pipeline runs as a systemd service
-(`Restart=always`) on a VPS, in long polling. A worker writes a notification to the database and then
-asks the bot to send it: a rich message (quantities, unavailability rate, two download
-links) with buttons:
+Example: a review bot runs as a systemd service (`Restart=always`) on a VPS, in long polling. A
+worker writes a notification to the database and then asks the bot to send it: a rich message
+(quantities, two download links) with buttons:
 
 - **Publish**: publishes the message to an external channel and moves the job to `approved`. **This
-  click triggers billing of the client.**
+  click is billable: it must count once.**
 - **Pick a contact**: adds a "CC: @someone" mention before publishing.
 - **Remove CC**: removes the mention.
-- **Reject**: job `rejected`, nothing is sent to the client.
+- **Reject**: job `rejected`, nothing is published.
 
-A bug already encountered: a delivery script notified the bot without having written the message to
-the database; "Pick a contact" re-read an empty field and produced messages reduced to "CC: @".
+A typical bug of this design: a script notifies the bot without having written the message to the
+database; "Pick a contact" re-reads an empty field and produces a message reduced to "CC: @".
 
 ### With the hub
 
@@ -140,7 +139,7 @@ A **persistent prompt**, whose business state the app keeps:
 
 ```ts
 async function publishForReview(job: Job) {
-  const text = renderReview(job);           // quantities, rates, links
+  const text = renderReview(job);           // quantities, links
   if (!text.trim()) throw new Error(`job ${job.id}: nothing to review`); // the hub would refuse too (400)
   const prompt = await hub.prompt({
     chatId: REVIEW_CHAT_ID,

@@ -2,7 +2,7 @@
   "name": "@adilnouiri/telegram-hub-sdk",
   "version": "0.2.0",
   "description": "Client and webhook receiver for apps talking to a Telegram Hub gateway",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": "https://github.com/AdilNouiri/telegram-hub",
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"

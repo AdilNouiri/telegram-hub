@@ -184,16 +184,10 @@ example: [docs/api.md](docs/api.md).
   and 12 MB. With `SENTRY_DSN` set, loading and starting `@sentry/node` adds about 55 MB of RSS
   and 14 MB of heap (the SDK measured on its own). Production `node_modules`: about 83 MB, all of
   it `@sentry/node` and the packages it depends on
-  ([deployment](docs/deployment.md#memory-and-footprint)); Docker image = `node:24-slim` + about
+  ([deployment](docs/deployment.md#memory-and-footprint)); Docker image = `node:26-slim` + about
   84 MB.
 - Out of scope: payments, inline mode, Mini Apps, business accounts, and Claude Code Channels
   (which needs its own bot, separate from the hub).
-
-## Roadmap
-
-1. **First client**: the Telegram module of Claude HQ, for multi-account notifications
-   (one shared bot, one app per account or one `chat`/`thread` per account).
-2. Migration of existing bots (see [docs/migration.md](docs/migration.md)).
 
 ## Development
 
@@ -204,9 +198,7 @@ npm run dev     # runs the hub from the sources (HUB_CONFIG, tokens… in the en
 ```
 
 The same `npm run check` runs on GitHub Actions once per pull request, on a draft only with the label `ci`
-(and documentation-only changes are skipped):
-`.github/workflows/ci.yml` calls the shared `node-check.yml` workflow of the
-`AdilNouiri/.github` repository.
+(documentation-only changes are skipped).
 
 Layout:
 
@@ -217,3 +209,7 @@ packages/cli       tg-hub: keys, config checks, admin commands
 examples/          minimal app and a full configuration (commented reference in docs/configuration.md)
 docs/              documentation
 ```
+
+## License
+
+[MIT](LICENSE)

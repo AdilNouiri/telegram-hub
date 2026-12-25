@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Central Telegram bot gateway and TypeScript SDK",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=24"
   },
