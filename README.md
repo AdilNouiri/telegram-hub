@@ -184,7 +184,7 @@ example: [docs/api.md](docs/api.md).
   and 12 MB. With `SENTRY_DSN` set, loading and starting `@sentry/node` adds about 55 MB of RSS
   and 14 MB of heap (the SDK measured on its own). Production `node_modules`: about 83 MB, all of
   it `@sentry/node` and the packages it depends on
-  ([deployment](docs/deployment.md#memory-and-footprint)); Docker image = `node:24-slim` + about
+  ([deployment](docs/deployment.md#memory-and-footprint)); Docker image = `node:26-slim` + about
   84 MB.
 - Out of scope: payments, inline mode, Mini Apps, business accounts, and Claude Code Channels
   (which needs its own bot, separate from the hub).
