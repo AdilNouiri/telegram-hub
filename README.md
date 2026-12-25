@@ -189,12 +189,6 @@ example: [docs/api.md](docs/api.md).
 - Out of scope: payments, inline mode, Mini Apps, business accounts, and Claude Code Channels
   (which needs its own bot, separate from the hub).
 
-## Roadmap
-
-1. **First client**: the Telegram module of Claude HQ, for multi-account notifications
-   (one shared bot, one app per account or one `chat`/`thread` per account).
-2. Migration of existing bots (see [docs/migration.md](docs/migration.md)).
-
 ## Development
 
 ```bash
@@ -204,9 +198,7 @@ npm run dev     # runs the hub from the sources (HUB_CONFIG, tokens… in the en
 ```
 
 The same `npm run check` runs on GitHub Actions once per pull request, on a draft only with the label `ci`
-(and documentation-only changes are skipped):
-`.github/workflows/ci.yml` calls the shared `node-check.yml` workflow of the
-`AdilNouiri/.github` repository.
+(documentation-only changes are skipped).
 
 Layout:
 
@@ -217,3 +209,7 @@ packages/cli       tg-hub: keys, config checks, admin commands
 examples/          minimal app and a full configuration (commented reference in docs/configuration.md)
 docs/              documentation
 ```
+
+## License
+
+[MIT](LICENSE)

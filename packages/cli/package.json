@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "tg-hub: keys, configuration checks and admin commands for a Telegram Hub gateway",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Publishes packages/sdk to GitHub Packages from the Mac. Run from a clean checkout at the tag:
-#   vault run --project claude -- npm run publish:sdk
-# GitHub Actions jobs do not start on this account, so no workflow publishes the SDK.
+# Publishes packages/sdk to GitHub Packages. Run from a clean checkout at the tag, with the
+# publish token in the environment: npm run publish:sdk
 set -euo pipefail
 
 token_setting=TELEGRAM_HUB_GITHUB_PACKAGES_PUBLISH_TOKEN
 
-# vault run exports every secret of the project, other packages' publish tokens included:
+# A secret manager may export other secrets, other packages' publish tokens included:
 # no command below may inherit one.
 for name in $(compgen -e); do
   case "$name" in
@@ -23,7 +22,7 @@ fail() {
   exit 2
 }
 
-[ -n "${!token_setting:-}" ] || fail "$token_setting is not set: run under vault run --project claude"
+[ -n "${!token_setting:-}" ] || fail "$token_setting is not set"
 [ -z "$(git status --porcelain)" ] || fail "the working tree is not clean"
 
 version="$(node --print 'require("./packages/sdk/package.json").version')"

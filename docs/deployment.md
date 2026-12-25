@@ -188,7 +188,7 @@ in its environment.
 
 ## The SDK package
 
-The SDK is the private npm package `@adilnouiri/telegram-hub-sdk`, published on GitHub Packages
+The SDK is the npm package `@adilnouiri/telegram-hub-sdk`, published on GitHub Packages
 (https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry).
 Every app installs the same package; there is nothing to publish per app.
 
@@ -196,9 +196,8 @@ Every app installs the same package; there is nothing to publish per app.
 
 GitHub Packages only accepts a personal access token (classic) to install a package, with at
 least the `read:packages` scope. Create one with only that scope for the builds of the apps.
-Give it an expiration date, and add that date to `jobs/expiry-watch/config.json` of the
-`cron-jobs` repository: once the token expires, every `npm ci` of the apps fails, and the
-expiry-watch job announces the renewal before that day.
+Give it an expiration date and a reminder before that day: once the token expires, every
+`npm ci` of the apps fails.
 
 1. Add an `.npmrc` next to the app's `package.json`. It holds no secret and is committed:
 
@@ -223,20 +222,20 @@ expiry-watch job announces the renewal before that day.
 1. Raise `version` in `packages/sdk/package.json`, and the exact version that the gateway, the CLI
    and `examples/basic-app` depend on; merge.
 2. Push a tag `sdk-v<version>` on the merge commit.
-3. Publish from the Mac, in a clean detached worktree at the tag. No workflow publishes the
-   SDK: GitHub Actions jobs do not start on this account.
+3. Publish from your machine, in a clean detached worktree at the tag, with the publish token
+   in the environment, for example from a secret manager. No workflow publishes the SDK.
 
    ```sh
    git worktree add --detach <path> sdk-v<version>
-   cd <path> && vault run --project claude -- npm run publish:sdk
+   cd <path> && npm run publish:sdk
    git worktree remove <path>
    ```
 
    `scripts/publish-sdk.sh` refuses, before changing anything (exit 2), an unset
    `TELEGRAM_HUB_GITHUB_PACKAGES_PUBLISH_TOKEN` (a classic personal access token with the
    `write:packages` scope), a tree that is not clean, and a tag `sdk-v<version>` that is
-   missing, not at `HEAD` or not on `origin` at that commit. `vault run` exports
-   every secret of the project, so the script first drops all but a few plain variables:
+   missing, not at `HEAD` or not on `origin` at that commit. A secret
+   manager may export other secrets too, so the script first drops all but a few plain variables:
    `npm ci` and `npm run check` inherit no secret, and `npm publish` gets only this token,
    through a temporary npm config file that names the token variable, never its value. The
    SDK is rebuilt from scratch, so that no stale file of `packages/sdk/dist` is packed.

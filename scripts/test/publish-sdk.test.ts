@@ -42,7 +42,7 @@ function checkout() {
 }
 
 describe("publish-sdk.sh", () => {
-  it("gives no vault secret to npm ci and the check, and only the publish token to npm publish", () => {
+  it("gives no other secret to npm ci and the check, and only the publish token to npm publish", () => {
     const { repo, log, publish } = checkout();
     const result = publish({ ...OTHERS, [TOKEN]: "publish-value" });
     assert.equal(result.status, 0, result.stderr);

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "tg-group-admin: create and delete Telegram groups and add, remove or move bots with your own Telegram account (MTProto); runs on your machine only",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=24"
